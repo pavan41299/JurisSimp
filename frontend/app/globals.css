@@ -1,0 +1,195 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Mukta", "Nirmala UI", "Segoe UI", sans-serif;
+  --font-display: "Baloo 2 Variable", "Mukta", "Nirmala UI", sans-serif;
+  --color-ink: #231557;
+  --color-marigold: #ffc22e;
+  --color-sky: #8bddf0;
+}
+
+/* Each tone has a main colour, a darker edge and a pale background. Text uses
+   the main or darker colour on white or the pale background, for contrast. */
+:root,
+[data-tone="pink"] { --tone: #c2185b; --deep: #86103f; --tint: #ffdcec; }
+[data-tone="blue"] { --tone: #0b5fa5; --deep: #073f70; --tint: #d3edff; }
+[data-tone="green"] { --tone: #15753b; --deep: #0c4d26; --tint: #d2f6d8; }
+[data-tone="orange"] { --tone: #b34700; --deep: #7a3000; --tint: #ffe4bf; }
+[data-tone="violet"] { --tone: #6d28b5; --deep: #471a78; --tint: #ecdfff; }
+[data-tone="indigo"] { --tone: #3730a3; --deep: #231f6b; --tint: #dfe1ff; }
+
+:root { interpolate-size: allow-keywords; }
+
+@layer base {
+  body {
+    @apply bg-[#effaff] font-sans text-ink antialiased;
+    font-size: 1.0625rem;
+    line-height: 1.6;
+  }
+  h1, h2, h3 {
+    @apply font-display font-bold;
+    line-height: 1.15;
+    text-wrap: balance;
+  }
+  :focus-visible {
+    outline: 3px solid #231557;
+    outline-offset: 3px;
+  }
+  input[type="checkbox"] {
+    @apply size-5 shrink-0;
+    accent-color: var(--tone);
+  }
+  summary { color: var(--deep); }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 bg-white px-4 py-1.5 font-semibold;
+    border-color: var(--tone);
+    color: var(--deep);
+    box-shadow: 0 4px 0 var(--tone);
+    transition: transform 140ms ease-out, box-shadow 140ms ease-out,
+      background-color 200ms ease, color 200ms ease;
+  }
+  .btn:hover:not(:disabled) { background-color: var(--tint); }
+  .btn:active:not(:disabled) {
+    transform: translateY(4px);
+    box-shadow: 0 0 0 var(--tone);
+  }
+  .btn:disabled { @apply cursor-not-allowed opacity-50; }
+  .btn-main {
+    background-color: var(--tone);
+    border-color: var(--deep);
+    color: white;
+    box-shadow: 0 4px 0 var(--deep);
+  }
+  .btn-main:hover:not(:disabled) { background-color: var(--deep); }
+
+  .field {
+    @apply w-full rounded-lg border-2 bg-white px-3 py-2;
+    border-color: #6b62a0;
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+  }
+  .field:focus {
+    border-color: var(--tone);
+    box-shadow: 0 0 0 4px var(--tint);
+  }
+  .field::file-selector-button {
+    @apply mr-3 cursor-pointer rounded-lg border-0 px-4 py-2 font-semibold text-white;
+    background-color: var(--tone);
+  }
+
+  .card {
+    @apply rounded-xl border-2 bg-white p-4 sm:p-5;
+    border-color: var(--tint);
+  }
+  /* A book on a library shelf. */
+  .spine {
+    @apply rounded-l-sm;
+    border-left: 14px solid var(--tone);
+    transition: background-color 200ms ease, transform 200ms ease-out;
+  }
+  .spine:hover {
+    background-color: var(--tint);
+    transform: translateX(6px);
+  }
+  /* A case folder. Its tab colour shows the document's status. */
+  .folder {
+    @apply relative rounded-tl-none;
+    border-color: var(--tone);
+    border-top-width: 8px;
+    margin-top: 2rem;
+  }
+  .folder::before {
+    content: "";
+    position: absolute;
+    top: -28px;
+    left: -2px;
+    width: 9rem;
+    height: 21px;
+    border-radius: 12px 12px 0 0;
+    background-color: var(--tone);
+  }
+  /* A plain page for long reading. */
+  .sheet {
+    @apply rounded-sm p-5 sm:p-10;
+    border-color: #c9c2ea;
+    border-top: 10px solid var(--tone);
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full px-3 font-semibold;
+    background-color: var(--tint);
+    color: var(--deep);
+  }
+
+  progress {
+    @apply h-4 w-full appearance-none overflow-hidden rounded-full border-0;
+    background-color: var(--tint);
+  }
+  progress::-webkit-progress-bar { background-color: var(--tint); }
+  progress::-webkit-progress-value {
+    border-radius: 999px;
+    background-color: var(--tone);
+    transition: width 700ms ease-out;
+  }
+  progress::-moz-progress-bar {
+    border-radius: 999px;
+    background-color: var(--tone);
+  }
+}
+
+/* Motion: the scales settle once, pages change gently, and panels open smoothly. */
+.panel { animation: panel-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(12px); }
+}
+
+.hero-scales .scale-beam { animation: settle 2.2s ease-in-out 250ms backwards; }
+.hero-scales .scale-pan { animation: settle-back 2.2s ease-in-out 250ms backwards; }
+@keyframes settle {
+  0% { transform: rotate(-13deg); }
+  35% { transform: rotate(9deg); }
+  65% { transform: rotate(-4deg); }
+  85% { transform: rotate(1.5deg); }
+  100% { transform: rotate(0deg); }
+}
+/* The pans turn the other way, so they keep hanging straight down. */
+@keyframes settle-back {
+  0% { transform: rotate(13deg); }
+  35% { transform: rotate(-9deg); }
+  65% { transform: rotate(4deg); }
+  85% { transform: rotate(-1.5deg); }
+  100% { transform: rotate(0deg); }
+}
+
+.scales-busy .scale-beam { animation: rock 1.6s ease-in-out infinite alternate; }
+.scales-busy .scale-pan { animation: rock-back 1.6s ease-in-out infinite alternate; }
+@keyframes rock {
+  from { transform: rotate(-8deg); }
+  to { transform: rotate(8deg); }
+}
+@keyframes rock-back {
+  from { transform: rotate(8deg); }
+  to { transform: rotate(-8deg); }
+}
+
+/* Browsers without this feature open panels instantly. */
+@supports selector(::details-content) {
+  details::details-content {
+    block-size: 0;
+    overflow: clip;
+    overflow-clip-margin: 10px;
+    transition: block-size 280ms ease-out, content-visibility 280ms allow-discrete;
+  }
+  details[open]::details-content { block-size: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  details::details-content { transition: none !important; }
+  progress::-webkit-progress-value { transition: none !important; }
+  .spine:hover, .btn:active:not(:disabled) { transform: none; }
+}

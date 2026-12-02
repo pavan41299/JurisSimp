@@ -1,0 +1,44 @@
+# PROVISIONAL. This is NOT the expert-reviewed inventory described in the paper,
+# which was not found in the project files. Replace the patterns with the
+# reviewed list, then change `version` and `status`. No code change is needed.
+# Patterns are case-insensitive regular expressions.
+version: provisional-3
+status: PROVISIONAL
+roles:
+  OPERATIVE:
+    - '\b(?:appeals?|petitions?|applications?|suits?)\b.{0,60}\b(?:is|are|stands?)\b.{0,25}\b(?:allowed|dismissed|rejected|disposed of)\b'
+    - '\bwe\s+(?:therefore\s+|accordingly\s+|hereby\s+)?(?:allow|dismiss|quash|set aside|remand|affirm|uphold|confirm|direct|order)\b'
+    - '\b(?:is|are)\s+(?:hereby\s+)?(?:quashed|set aside|remanded|affirmed|acquitted|convicted)\b'
+    - '\b(?:award|decree|order|judgment|sentence|conviction)s?\b.{0,60}\b(?:is|are|stands?)\s+(?:hereby\s+|accordingly\s+)?(?:modified|set aside|confirmed|restored|affirmed)\b'
+    - '\bthere (?:will|shall) be no order as to costs\b'
+    - '\bwithin\b.{1,40}\bfrom the date of this (?:order|judgment)\b'
+  DEONTIC:
+    - '\b(?:shall|must)\b'
+    - '\b(?:is|are)\s+(?:required|directed|bound|liable|entitled|prohibited)\b'
+    - '\bmay not\b'
+    - '\bcannot\b'
+  STATUTORY:
+    - '\b(?:sections?|articles?|sub-?sections?)\s+\d'
+    - '\bOrder\s+(?:[IVXLC]+|\d+),?\s+Rules?\s+\d'
+    - '\bproviso\b'
+  ISSUE:
+    - '\bthe (?:only |main |short )?(?:question|issue|point)s?\b.{0,40}\b(?:is|are|arises?|whether|for (?:determination|consideration))\b'
+    - '^\s*whether\b'
+  REASONING:
+    - '\b(?:because|therefore|hence|thus|consequently)\b'
+    - '\b(?:we|this court)\s+(?:hold|held|find|found|observe|observed|think|are of the (?:view|opinion))\b'
+    - '\bin our (?:view|opinion|judgment)\b'
+  FACT:
+    - '\b(?:filed|alleged|submitted|occurred|instituted|contended)\b'
+    - '\bappeal (?:by special leave )?from the judgment\b'
+# Wording that points to an earlier decision or another court's order.
+historical:
+  - '\b(?:high court|trial court|sessions (?:court|judge)|tribunal|magistrate|court below|lower courts?)\b'
+  - '\bhad\s+(?:been\s+)?(?:allowed|dismissed|rejected|quashed|remanded|affirmed|set aside)\b'
+# Wording that points to this court's own order.
+current:
+  - '\bwe\s+(?:therefore\s+|accordingly\s+|hereby\s+)?(?:allow|dismiss|quash|set aside|remand|affirm|uphold|confirm|direct|order)\b'
+  - '\b(?:this|the present)\s+(?:appeal|petition)\b.{0,40}\b(?:is|stands)\b'
+  - '\bfrom the date of this (?:order|judgment)\b'
+  # Present tense: this court acting on another court's order now.
+  - '\b(?:is|are|stands?)\s+(?:hereby\s+|accordingly\s+)?(?:modified|affirmed|set aside|quashed|confirmed|restored)\b'

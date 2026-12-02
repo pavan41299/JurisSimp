@@ -1,0 +1,26 @@
+# Rebuilt from requirements.txt and package-lock.json
+.venv/
+node_modules/
+__pycache__/
+.pytest_cache/
+
+# Rebuilt by "npm run build"
+frontend/.next/
+frontend/out/
+frontend/next-env.d.ts
+*.tsbuildinfo
+
+# Never commit data, judgments or secrets
+*.db
+*.db-journal
+.env
+e2e/output/
+
+# Local copies made before changes
+backup/
+
+# Local editor and system files
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
