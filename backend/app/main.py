@@ -1,7 +1,9 @@
 """HTTP API for a single computer. It is not ready for public hosting."""
 # Do not add "from __future__ import annotations" here. FastAPI could not then
 # resolve the Db and Owner types, which are defined inside create_app.
+import csv
 import hashlib
+import io
 import hmac
 import os
 import re
@@ -20,9 +22,10 @@ from sqlalchemy.orm import Session
 from .db import Statute, make_engine
 from .export import TYPES, export
 from .ingest import MAX_BYTES, UnreadableDocument, check_text, read_pdf
-from .kb import public_transitions
+from . import glossary
+from .kb import NATIONAL, public_transitions, replaced
 from .llm import Model, OllamaModel
-from .models import Document, Job, Judgment, PdfJudgment, Story, Unit, now
+from .models import Document, Job, Judgment, PdfJudgment, Rating, Story, Unit, now
 from .pipeline import fkgl
 from .verify import verify
 from .worker import Worker, queue_story, story_versions
@@ -46,6 +49,15 @@ class DecisionIn(BaseModel):
     text: str | None = Field(default=None, max_length=20_000)
     reviewer: str = Field(min_length=2, max_length=120)
     rationale: str = Field(min_length=3, max_length=2_000)
+
+
+class RatingIn(BaseModel):
+    score: int = Field(ge=1, le=5)
+    comment: str | None = Field(default=None, max_length=1_000)
+
+
+class ReviewerRatingIn(RatingIn):
+    reviewer: str = Field(min_length=2, max_length=120)
 
 
 class ReleaseIn(BaseModel):
@@ -82,6 +94,7 @@ def result_json(j: Job, draft: bool) -> dict:
             "original_grade": fkgl(j.document.text),
             "final_grade": fkgl("\n\n".join(u.final for u in j.units)),
             "originals_kept": sum(u.final == u.source for u in j.units),
+            "glossary": glossary.find(j.document.text),
             "units": [unit_json(u, draft) for u in j.units]}
 
 
@@ -409,17 +422,84 @@ def create_app(engine=None, model: Model | None = None, reviewer_token: str | No
         rows = s.execute(query.order_by(table.id).offset(max(0, offset)).limit(25))
         return [dict(r._mapping) for r in rows]
 
+    HOW = {"TITLES_MATCH": "From the comparison table. The section titles agree.",
+           "FROM_TABLE": "From the comparison table.",
+           "NEW_PROVISION": "The comparison table lists this as new, with no older section."}
+
+    def link_json(t, act: str, section: str | None) -> dict:
+        return {"act": act, "section": section, "subject": t.subject,
+                "summary": t.summary, "how": HOW.get(t.state, t.state_reason)}
+
     @app.get("/api/v1/statutes")
     def statutes(s: Db, act: str, section: str):
-        st = s.scalar(select(Statute).where(
+        rows = list(s.scalars(select(Statute).where(
             func.lower(Statute.act) == act.lower(),
-            func.lower(Statute.section) == section.strip().lower()))
-        if st is None:
+            func.replace(func.lower(Statute.section), "-", "")
+            == section.strip().lower().replace("-", "").replace(" ", ""))
+            .order_by(Statute.jurisdiction != NATIONAL, Statute.jurisdiction)))
+        if not rows:
             raise HTTPException(404, "This section is not in the statute data.")
+        st = rows[0]
         return {"act": st.act_name, "section": st.section, "title": st.title,
-                "text": st.text, "source": st.source, "review_state": st.review_state,
-                "new_law": [{"act": t.new_act, "section": t.new_ref, "summary": t.summary}
-                            for t in public_transitions(s, st)]}
+                "text": st.text, "source": st.source, "jurisdiction": st.jurisdiction,
+                "new_law": [link_json(t, t.new_act, t.new_ref) for t in public_transitions(s, st)],
+                "old_law": [link_json(t, t.old_act, t.old_ref if t.old_statute_id else None)
+                            for t in replaced(s, st)],
+                "state_versions": [{"jurisdiction": x.jurisdiction, "title": x.title,
+                                    "text": x.text, "source": x.source} for x in rows[1:]]}
+
+    @app.get("/api/v1/dictionary")
+    def dictionary(q: str = ""):
+        return {"version": glossary.version(), "terms": glossary.entries(q[:80])}
+
+    # ---- Ratings. Real ratings from people, kept for research. ----
+    def save_rating(s: Session, job: Job, kind: str, rater: str, body: RatingIn) -> dict:
+        rating = s.scalar(select(Rating).where(
+            Rating.job_id == job.id, Rating.kind == kind, Rating.rater == rater))
+        if rating is None:
+            rating = Rating(job_id=job.id, kind=kind, rater=rater, score=body.score)
+            s.add(rating)
+        rating.score, rating.comment, rating.created_at = body.score, body.comment, now()
+        s.commit()
+        return {"kind": kind, "score": rating.score, "comment": rating.comment}
+
+    @app.get("/api/v1/jobs/{job_id}/rating")
+    def my_rating(job_id: str, s: Db, owner: Owner):
+        j = own_job(s, owner, job_id)
+        r = s.scalar(select(Rating).where(Rating.job_id == j.id, Rating.kind == "UNDERSTANDING",
+                                          Rating.rater == owner))
+        return {"kind": "UNDERSTANDING", "score": r.score if r else None,
+                "comment": r.comment if r else None}
+
+    @app.post("/api/v1/jobs/{job_id}/rating")
+    def rate(job_id: str, body: RatingIn, s: Db, owner: Owner):
+        j = own_job(s, owner, job_id)
+        if j.status not in ("REVIEW_REQUIRED", "RELEASED"):
+            raise HTTPException(409, "You can rate it once it has finished processing.")
+        return save_rating(s, j, "UNDERSTANDING", owner, body)
+
+    @app.post("/api/v1/reviews/{job_id}/rating", dependencies=reviewer_only)
+    def rate_as_reviewer(job_id: str, body: ReviewerRatingIn, s: Db):
+        j = s.get(Job, job_id)
+        if j is None or j.status not in ("REVIEW_REQUIRED", "RELEASED"):
+            raise HTTPException(404, "Not found.")
+        return save_rating(s, j, "FAITHFULNESS", body.reviewer, body)
+
+    @app.get("/api/v1/ratings.csv", dependencies=reviewer_only)
+    def export_ratings(s: Db):
+        """All ratings. Owners are not identified, only numbered per document."""
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(["job_id", "title", "model", "kind", "rater", "score", "comment", "rated_at"])
+        seen: dict[str, int] = {}
+        for r in s.scalars(select(Rating).order_by(Rating.created_at)):
+            rater = r.rater
+            if r.kind == "UNDERSTANDING":
+                rater = f"reader {seen.setdefault(r.rater, len(seen) + 1)}"
+            writer.writerow([r.job_id, r.job.document.title, r.job.manifest.get("model", ""),
+                             r.kind, rater, r.score, r.comment or "", r.created_at.isoformat()])
+        return Response(buffer.getvalue(), media_type="text/csv; charset=utf-8", headers={
+            "Content-Disposition": 'attachment; filename="jurissimplify-ratings.csv"'})
 
     # Added last so that it cannot hide the API routes above.
     if WEB_FILES.is_dir():

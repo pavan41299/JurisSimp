@@ -51,7 +51,7 @@ async function step(name, fn) {
     ok('home page loads', r.status() === 200);
     ok('title and disclaimer shown', await page.getByRole('heading', { name: 'JurisSimplify' }).isVisible()
       && await page.getByText('It is not legal advice').isVisible());
-    ok('all five tabs present', await page.getByRole('navigation').getByRole('button').count() === 5);
+    ok('all six tabs present', await page.getByRole('navigation').getByRole('button').count() === 6);
     await page.keyboard.press('Tab');
     ok('keyboard focus reaches the first tab', await page.evaluate(() => document.activeElement.textContent) === 'Simplify');
     await shot('01-home');
@@ -124,15 +124,15 @@ async function step(name, fn) {
     await art.waitFor({ timeout: 15000 });
     const t = await art.innerText();
     ok('IPC 420 shows the cheating section', t.includes('Cheating and dishonestly inducing delivery of property'));
-    ok('section labelled as not legally reviewed', t.includes('Not legally reviewed'));
-    ok('no IPC to BNS link is shown', t.includes('No legally reviewed link is available') && !/BNS \d/.test(t));
+    ok('section shows its source', t.includes('Source:'));
+    ok('IPC 420 shows BNS 318(4)', t.includes('BNS 318(4)'), t.slice(0, 200));
     await shot('05-statute');
     await axe('Statutes');
     await main.getByLabel('Act').selectOption('CrPC');
     await main.getByLabel('Section').fill('161');
     await main.getByRole('button', { name: 'Find' }).click();
     await art.filter({ hasText: 'Section 161' }).waitFor({ timeout: 15000 });
-    ok('unreviewed CrPC to BNSS link is hidden', (await art.innerText()).includes('No legally reviewed link is available'));
+    ok('CrPC 161 shows BNSS 180', (await art.innerText()).includes('BNSS 180'));
     await main.getByLabel('Section').fill('9999');
     await main.getByRole('button', { name: 'Find' }).click();
     const a = await alertText();
@@ -198,7 +198,7 @@ async function step(name, fn) {
     await doc().getByText('Ready to read').waitFor({ timeout: 15000 });
     await doc().getByRole('button', { name: 'Read', exact: true }).click();
     await main.getByRole('heading', { name: TITLE }).waitFor({ timeout: 15000 });
-    ok('SIMPLIFIED version opens first', await main.getByRole('button', { name: 'SIMPLIFIED version' }).getAttribute('aria-pressed') === 'true');
+    ok('SIMPLIFIED version opens first', await main.getByRole('button', { name: 'SIMPLIFIED version', exact: true }).getAttribute('aria-pressed') === 'true');
     await main.getByRole('button', { name: 'Full judgment' }).click();
     await main.getByText('Full simplified judgment').waitFor({ timeout: 15000 });
     const full = await main.innerText();

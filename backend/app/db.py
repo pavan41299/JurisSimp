@@ -18,11 +18,13 @@ class Base(DeclarativeBase):
 
 class Statute(Base):
     __tablename__ = "statutes"
-    __table_args__ = (UniqueConstraint("act", "section"),)
+    __table_args__ = (UniqueConstraint("act", "section", "jurisdiction"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     act: Mapped[str] = mapped_column(String(20), index=True)
     act_name: Mapped[str] = mapped_column(String(120))
     section: Mapped[str] = mapped_column(String(20))
+    # "India" for national law, or the state for a state amendment.
+    jurisdiction: Mapped[str] = mapped_column(String(40), default="India")
     title: Mapped[str] = mapped_column(Text, default="")
     text: Mapped[str] = mapped_column(Text, default="")
     description: Mapped[str | None] = mapped_column(Text)
@@ -38,10 +40,12 @@ class Transition(Base):
     old_statute_id: Mapped[int | None] = mapped_column(ForeignKey("statutes.id"), index=True)
     new_act: Mapped[str] = mapped_column(String(20))
     new_ref: Mapped[str] = mapped_column(String(120))
+    new_statute_id: Mapped[int | None] = mapped_column(ForeignKey("statutes.id"), index=True)
     subject: Mapped[str] = mapped_column(Text, default="")
     summary: Mapped[str] = mapped_column(Text, default="")
-    # BLOCKED, NEEDS_REVIEW, TITLE_MATCHED or REVIEWED. The importer never sets
-    # REVIEWED. Only REVIEWED rows may be shown to users or sent to a model.
+    # How the link was made: TITLES_MATCH (the table's subject agrees with a
+    # section title), FROM_TABLE (only the comparison table) or NEW_PROVISION
+    # (no older section). All links are shown, with this as the explanation.
     state: Mapped[str] = mapped_column(String(20), index=True)
     state_reason: Mapped[str] = mapped_column(Text)
     title_similarity: Mapped[float | None]

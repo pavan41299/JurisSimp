@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
+from . import glossary
 from .kb import public_transitions, resolve
 from .llm import InvalidOutput, Model
 from .nlp import classify, split_sentences
@@ -64,16 +65,18 @@ def _context(session: Session, text: str) -> tuple[list[dict], list[str]]:
     statutes, unresolved = resolve(session, text)
     context = []
     for s in statutes:
-        # Unreviewed text is shown to the model by title only, so that it
-        # cannot introduce unchecked legal content.
         item = {"act": s.act_name, "section": s.section, "title": s.title}
-        if s.review_state == "REVIEWED" and len(s.text) <= MAX_CONTEXT_CHARS:
+        if s.text and len(s.text) <= MAX_CONTEXT_CHARS:
             item["text"] = s.text
         mappings = [{"new_act": t.new_act, "new_section": t.new_ref}
                     for t in public_transitions(session, s)]
         if mappings:
-            item["reviewed_new_law_for_background_only"] = mappings
+            item["new_law_for_background_only"] = mappings
         context.append(item)
+    # Plain meanings of legal words in the sentence, to help explain them.
+    words = glossary.find(text, limit=6)
+    if words:
+        context.append({"plain_meanings_of_legal_words": words})
     return context, unresolved
 
 

@@ -20,6 +20,7 @@ type Result = {
   job: Job; title: string; reviewer: string | null; released_at: string | null;
   original_grade: number | null; final_grade: number | null; originals_kept: number;
   manifest: Record<string, string>; units: Unit[];
+  glossary: { term: string; meaning: string }[];
 };
 type Chapter = {
   title: string | null; text: string; original: boolean; first: number; last: number;
@@ -31,12 +32,14 @@ type StoryData = {
   orders: { ordinal: number; page: number | null; text: string }[];
 };
 type Case = { id: number; case_id: string; title: string; date: string };
+type Link = { act: string; section: string | null; subject: string; summary: string; how: string };
 type Statute = {
   act: string; section: string; title: string; text: string; source: string;
-  review_state: string; new_law: { act: string; section: string; summary: string }[];
+  jurisdiction: string; new_law: Link[]; old_law: Link[];
+  state_versions: { jurisdiction: string; title: string; text: string; source: string }[];
 };
 
-const TABS = ["Simplify", "Library", "My documents", "Statutes", "Review"] as const;
+const TABS = ["Simplify", "Library", "My documents", "Statutes", "Dictionary", "Review"] as const;
 type Tab = (typeof TABS)[number];
 type Tone = "pink" | "blue" | "green" | "orange" | "violet" | "indigo";
 const TAB_LOOK: Record<Tab, { tone: Tone; icon: IconName }> = {
@@ -44,6 +47,7 @@ const TAB_LOOK: Record<Tab, { tone: Tone; icon: IconName }> = {
   "Library": { tone: "blue", icon: "book" },
   "My documents": { tone: "green", icon: "folder" },
   "Statutes": { tone: "orange", icon: "scales" },
+  "Dictionary": { tone: "indigo", icon: "bulb" },
   "Review": { tone: "violet", icon: "check" },
 };
 const COMPONENTS: { id: string; name: string; tone: Tone; icon: IconName }[] = [
@@ -482,6 +486,123 @@ function ByComponent({ units, draft }: { units: Unit[]; draft: boolean }) {
   );
 }
 
+function RatingPicker({ label, value, onChange, low, high }: {
+  label: string; value: number | null; onChange: (n: number) => void; low: string; high: string;
+}) {
+  return (
+    <fieldset>
+      <legend className="font-bold">{label}</legend>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <span className="text-sm">{low}</span>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <label key={n} className={`btn min-w-11 ${value === n ? "btn-main" : ""}`}>
+            <input type="radio" className="sr-only" name={label} value={n}
+              checked={value === n} onChange={() => onChange(n)} />
+            {n}
+          </label>
+        ))}
+        <span className="text-sm">{high}</span>
+      </div>
+    </fieldset>
+  );
+}
+
+function RateResult({ jobId }: { jobId: string }) {
+  const [score, setScore] = useState<number | null>(null);
+  const [saved, setSaved] = useState<number | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<{ score: number | null }>(`/jobs/${jobId}/rating`)
+      .then((r) => { setScore(r.score); setSaved(r.score); }).catch(() => {});
+  }, [jobId]);
+
+  async function save() {
+    setError("");
+    try {
+      const r = await post<{ score: number }>(`/jobs/${jobId}/rating`, { score });
+      setSaved(r.score);
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  return (
+    <div data-tone="green" className="card mb-6">
+      <RatingPicker label="How easy was this to understand?" value={score} onChange={setScore}
+        low="Very hard" high="Very easy" />
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button className="btn btn-main" disabled={score === null || score === saved}
+          onClick={save}>Save rating</button>
+        <span role="status" className="text-sm">
+          {saved !== null && `Your rating: ${saved} out of 5. Thank you.`}
+        </span>
+      </div>
+      <Problem text={error} />
+    </div>
+  );
+}
+
+function LegalWords({ words }: { words: { term: string; meaning: string }[] }) {
+  if (!words.length) return null;
+  return (
+    <details data-tone="indigo" className="card mb-6">
+      <summary className="cursor-pointer text-lg font-bold">
+        Legal words in this judgment ({words.length})
+      </summary>
+      <dl className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+        {words.map((w) => (
+          <div key={w.term}>
+            <dt className="font-bold" style={{ color: "var(--deep)" }}>{w.term}</dt>
+            <dd>{w.meaning}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+function Dictionary() {
+  const [query, setQuery] = useState("");
+  const [terms, setTerms] = useState<{ term: string; meaning: string }[] | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let current = true;
+    const timer = setTimeout(() => {
+      api<{ terms: { term: string; meaning: string }[] }>(
+        `/dictionary?q=${encodeURIComponent(query)}`)
+        .then((d) => { if (current) { setTerms(d.terms); setError(""); } })
+        .catch((e) => { if (current) setError(message(e)); });
+    }, 200);
+    return () => { current = false; clearTimeout(timer); };
+  }, [query]);
+
+  return (
+    <section>
+      <Banner title="Legal dictionary" scene="lawbook">
+        Plain-English meanings of words often used in Indian judgments. A word can have a
+        narrower meaning in a particular law.
+      </Banner>
+      <label className="mb-6 block max-w-xl">
+        Find a word
+        <input className="field mt-1" value={query} onChange={(e) => setQuery(e.target.value)} />
+      </label>
+      <Problem text={error} />
+      {terms === null && !error && <Loading text="Loading the dictionary…" />}
+      {terms?.length === 0 && <p>No words match your search.</p>}
+      <dl className="grid gap-4 sm:grid-cols-2">
+        {terms?.map((t, i) => (
+          <div key={t.term} data-tone={SHELF[i % SHELF.length]} className="card spine">
+            <dt className="font-display text-xl font-bold" style={{ color: "var(--deep)" }}>{t.term}</dt>
+            <dd className="mt-1">{t.meaning}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 function StoryView({ jobId }: { jobId: string }) {
   const [story, setStory] = useState<StoryData | null>(null);
   const [busy, setBusy] = useState(false);
@@ -525,7 +646,7 @@ function StoryView({ jobId }: { jobId: string }) {
         </p>
         <p className="mt-4 flex max-w-3xl items-start gap-2 rounded-lg border-2 border-amber-700 bg-amber-50 p-3 text-amber-950">
           <Icon name="alert" className="mt-1" />
-          <span>
+          <span className="min-w-0 break-words">
             <strong>Written by AI from the original text. It is not legally reviewed, even after
             the result is released.</strong> Small details are left out, and it can contain
             mistakes. Do not rely on it. Check each chapter against the original text below it.
@@ -678,6 +799,8 @@ function Reader({ jobId, draft, onBack }: {
             </p>
           )}
           <Summary result={result} />
+          <RateResult jobId={jobId} />
+          <LegalWords words={result.glossary} />
           {!draft && (
             <div className="mb-4 flex flex-wrap gap-2">
               {["pdf", "docx", "txt", "json"].map((f) => (
@@ -850,8 +973,8 @@ function Statutes() {
   return (
     <section>
       <Banner title="Find a section" scene="lawbook">
-        This text comes from an unofficial website and some sections are missing. Check India
-        Code before relying on it.
+        Look up a section in 17 Acts and see what it became in the new criminal laws. Most text
+        comes from an unofficial website, so check India Code before relying on it.
       </Banner>
       <form onSubmit={submit} className="mb-4 flex flex-wrap items-end gap-2">
         <label>
@@ -871,17 +994,40 @@ function Statutes() {
       {found && (
         <article className="card sheet panel max-w-4xl">
           <h3 className="text-2xl">{found.act}, Section {found.section}: {found.title}</h3>
-          <p className="my-3 inline-block rounded-full border-2 border-amber-700 bg-amber-50 px-3 text-sm font-bold text-amber-950">
-            {found.review_state === "REVIEWED" ? "Reviewed" : "Not legally reviewed"}
+          <p className="my-3 inline-block rounded-full border-2 px-3 text-sm font-bold"
+            style={{ borderColor: "var(--tone)", color: "var(--deep)" }}>
+            {found.jurisdiction === "India" ? "National law" : `${found.jurisdiction} only`}
           </p>
           <p className="break-words whitespace-pre-line">{found.text}</p>
           <p className="mt-3 text-sm break-words">Source: {found.source}</p>
-          <h4 className="mt-4 font-semibold">Links to newer or older laws</h4>
-          {found.new_law.length === 0
-            ? <p>No legally reviewed link is available. This does not mean that none exists.</p>
-            : <ul>{found.new_law.map((n) => (
-                <li key={`${n.act}-${n.section}`}>{n.act} {n.section}: {n.summary}</li>
-              ))}</ul>}
+          {[["Became in the new law", found.new_law], ["Replaces in the old law", found.old_law]]
+            .map(([heading, links]) => (links as Link[]).length > 0 && (
+              <section key={heading as string} className="mt-6">
+                <h4 className="font-display text-xl font-bold">{heading as string}</h4>
+                <ul className="mt-2 space-y-3">
+                  {(links as Link[]).map((n, i) => (
+                    <li key={i} className="rounded-r-xl border-l-8 py-2 pr-3 pl-4"
+                      style={{ borderColor: "var(--tone)", backgroundColor: "var(--tint)" }}>
+                      <strong>{n.section ? `${n.act} ${n.section}` : `New in ${found.act}`}</strong>
+                      {n.subject && `: ${n.subject}`}
+                      {n.summary && <span className="mt-1 block text-sm">{n.summary}</span>}
+                      <span className="mt-1 block text-xs">{n.how}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          {found.new_law.length === 0 && found.old_law.length === 0 && (
+            <p className="mt-6">No link to an older or newer law is listed for this section.</p>
+          )}
+          {found.state_versions.map((v) => (
+            <section key={v.jurisdiction} className="mt-6 rounded-lg border-2 border-amber-700 bg-amber-50 p-4 text-amber-950">
+              <h4 className="font-display text-xl font-bold">{v.jurisdiction} version</h4>
+              <p className="font-semibold">{v.title}</p>
+              <p className="mt-2 text-sm break-words whitespace-pre-line">{v.text}</p>
+              <p className="mt-2 text-xs break-words">Source: {v.source}</p>
+            </section>
+          ))}
         </article>
       )}
     </section>
@@ -967,6 +1113,8 @@ function Review() {
   const [result, setResult] = useState<Result | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [onlyPending, setOnlyPending] = useState(false);
+  const [faithful, setFaithful] = useState<number | null>(null);
+  const [ratingNote, setRatingNote] = useState("");
   const [error, setError] = useState("");
   const headers = { "X-Reviewer-Token": token };
 
@@ -986,6 +1134,8 @@ function Review() {
   const openJob = (id: string) => attempt(async () => {
     setConfirmed(false);
     setOnlyPending(false);
+    setFaithful(null);
+    setRatingNote("");
     setResult(await api<Result>(`/reviews/${id}`, { headers }));
   });
 
@@ -1085,6 +1235,18 @@ function Review() {
           <ReviewUnit key={`${u.ordinal}-${u.final}`} unit={u} locked={locked} decide={decide} />
         ))}
       </ol>
+      <div data-tone="green" className="card mt-4">
+        <RatingPicker label="How well does it keep the legal meaning? (optional)"
+          value={faithful} onChange={setFaithful} low="Poorly" high="Fully" />
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button className="btn" disabled={faithful === null}
+            onClick={() => attempt(async () => {
+              await post(`/reviews/${result.job.id}/rating`, { score: faithful, reviewer: name }, headers);
+              setRatingNote(`Saved: ${faithful} out of 5.`);
+            })}>Save rating</button>
+          <span role="status" className="text-sm">{ratingNote}</span>
+        </div>
+      </div>
       <div className="card mt-4">
         {locked ? <p>This result has been released and can no longer be changed.</p> : (
           <>
@@ -1162,6 +1324,7 @@ export default function Home() {
         {tab === "Library" && <Library onStarted={showDocuments} />}
         {tab === "My documents" && <Documents onReview={() => go("Review")} />}
         {tab === "Statutes" && <Statutes />}
+        {tab === "Dictionary" && <Dictionary />}
         {tab === "Review" && <Review />}
       </main>
     </div>

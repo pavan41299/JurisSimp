@@ -88,6 +88,22 @@ def test_unusable_replies_are_rejected(content):
         parse_reply(content)
 
 
+def test_section_text_and_word_meanings_reach_the_model(session):
+    from app.db import Statute
+    session.add(Statute(act="IPC", act_name="Indian Penal Code", section="420",
+                        title="Cheating", text="Whoever cheats shall be punished.", source="t"))
+    session.commit()
+    model = FakeModel("The accused was charged under Section 420 of the Indian Penal Code.")
+    model.contexts = []
+    original = model.rewrite
+    model.rewrite = lambda s, r, c, p: (model.contexts.append(c), original(s, r, c, p))[1]
+    simplify_unit(session, model,
+                  "The accused was charged under Section 420 of the Indian Penal Code.")
+    context = model.contexts[0]
+    assert context[0]["text"] == "Whoever cheats shall be punished."
+    assert {"term": "accused"} .items() <= context[-1]["plain_meanings_of_legal_words"][0].items()
+
+
 def test_readability_score():
     assert fkgl("") is None
     assert fkgl("The cat sat.") < fkgl("Constitutional interpretation necessitates deliberation.")

@@ -1,9 +1,13 @@
 """Import and look up statutes and old-to-new mappings.
 
-Usage: python -m app.kb <folder containing the two workbooks>
+Usage: python -m app.kb <folder containing the statute workbook> [--rebuild]
+
+--rebuild replaces only the statute and mapping tables. Documents, jobs and
+results are not touched.
 """
 from __future__ import annotations
 
+import csv
 import re
 import sys
 from collections import Counter
@@ -11,15 +15,20 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 import openpyxl
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .db import Statute, Transition, make_engine
+from .db import Base, Statute, Transition, make_engine
 from .extract import acts, citations
 
+RESOURCES = Path(__file__).resolve().parents[1] / "resources"
 STATUTES_FILE = "indialawacts_new_sections_dropdown_audit.xlsx"
-MAPPINGS_FILE = "comparison_pdf_mappings_only.xlsx"
-TITLE_THRESHOLD = 0.75
+# Rebuilt from the comparison PDFs by app.comparison_pdf.
+MAPPINGS_FILE = RESOURCES / "law_mappings.csv"
+# Sections the workbook lacks, copied from the Act PDFs by app.statute_pdf.
+EXTRA_STATUTES_FILE = RESOURCES / "extra_statutes.csv"
+TITLE_THRESHOLD = 0.6
+NATIONAL = "India"
 
 ACT_CODES = {
     "Indian Penal Code (IPC) 1860": "IPC",
@@ -40,9 +49,19 @@ ACT_CODES = {
     "Biological Diversity Act, 2002": "BDA",
     "Forest (Conservation) Act, 1980": "FCA",
 }
-PAIRS = {"IPC": "BNS", "CrPC": "BNSS", "IEA": "BSA"}
-IPC_BLOCK_REASON = ("The IPC-BNS source table is unreliable: most old section numbers are "
-                    "missing and some of the others are shifted to the wrong row.")
+ACT_NAMES = {code: name for name, code in ACT_CODES.items()}
+
+# These rows are state amendments, scraped as if they were national sections.
+# Their titles are cut from the middle of the amending text.
+STATE_AMENDMENTS = {
+    ("CPC", "9A"): ("Maharashtra",
+                    "Objection to jurisdiction to be decided as a preliminary issue "
+                    "(Maharashtra amendment)"),
+    ("CPC", "35-A"): ("Uttar Pradesh",
+                      "Compensatory costs in respect of false or vexatious claims or "
+                      "defences (Uttar Pradesh amendment)"),
+}
+_FRAGMENT_TITLE = re.compile(r"^(?:or Schedule of|of the Code of)\b")
 
 
 def _rows(path: Path, sheet: str) -> list[dict]:
@@ -72,88 +91,122 @@ def similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, norm(a), norm(b), autojunk=False).ratio()
 
 
-# Titles cut from the middle of a sentence. In the source workbook these are
-# state amendments (CPC 35-A for Uttar Pradesh, CPC 9A for Maharashtra) that
-# were scraped as if they were national sections.
-_FRAGMENT_TITLE = re.compile(r"^(?:or Schedule of|of the Code of)\b")
-
-
 def is_amendment_fragment(title: str) -> bool:
     return bool(_FRAGMENT_TITLE.match(title))
 
 
-def import_all(session: Session, folder: Path) -> list[str]:
-    """Load an empty database and return the statute rows that were left out.
+def old_sections(ref: str) -> list[str]:
+    """Return the base sections in a reference such as "376(1) & 376(2)".
 
-    Never overwrites rows a reviewer may have edited. Any other duplicate
-    section violates the database's uniqueness rule and stops the import.
+    Clause and paragraph numbers, as in "23 Clause-1" or "3, para 1", are not
+    sections. "171-I" is section 171I, and "246 to 249" includes 247 and 248.
     """
+    ref = ref or ""
+    if len(ref) > 60 or ref.strip().lower() in ("", "new", "-", "—", "–"):
+        return []  # a note or a new provision, not a list of sections
+    ref = re.sub(r"(?i)\b(?:clause|para)\s*-?\s*\d+", " ", ref)
+    ref = re.sub(r"(\d)\s*-\s*([A-Z]{1,2})\b", r"\1\2", ref)
+    ref = re.sub(r"\([^)]*\)", " ", ref)
+    found = []
+    for a, b in re.findall(r"\b(\d{1,3})\s+to\s+(\d{1,3})\b", ref):
+        if 0 < int(b) - int(a) < 20:
+            found += [str(n) for n in range(int(a), int(b) + 1)]
+    found += re.findall(r"\b\d{1,3}[A-Z]{0,2}\b", ref)
+    return list(dict.fromkeys(found))
+
+
+def _base(ref: str) -> str | None:
+    m = re.match(r"\d{1,3}[A-Z]{0,2}", ref.replace(" ", ""))
+    return m[0] if m else None
+
+
+def _tidy_ref(ref: str) -> str:
+    return re.sub(r"\s+(?=[()/])|(?<=[(/])\s+", "", " ".join(ref.split()))
+
+
+def import_all(session: Session, folder: Path) -> Counter:
+    """Load empty statute and mapping tables, and return counts of what was added."""
     if session.scalar(select(func.count()).select_from(Statute)):
-        raise RuntimeError("Statutes are already loaded. Nothing was changed.")
-
-    excluded = []
+        raise RuntimeError("Statutes are already loaded. Use --rebuild to replace them.")
+    counts: Counter = Counter()
+    unofficial = f"{STATUTES_FILE} (indialawacts.in, not an official source)"
     for row in _rows(folder / STATUTES_FILE, "All_Acts"):
-        title = _clean(row["Bracket Text"])
-        if is_amendment_fragment(title):
-            excluded.append(f"{ACT_CODES[row['Act']]} {row['Section Number']}: {title[:90]}")
-            continue
+        act, raw = ACT_CODES[row["Act"]], str(row["Section Number"]).strip()
+        title, jurisdiction = _clean(row["Bracket Text"]), NATIONAL
+        if (act, raw) in STATE_AMENDMENTS:
+            jurisdiction, title = STATE_AMENDMENTS[(act, raw)]
+            counts["state amendments"] += 1
+        elif is_amendment_fragment(title):
+            raise RuntimeError(f"Unexpected state amendment: {act} {raw}. Add it to STATE_AMENDMENTS.")
         session.add(Statute(
-            act=ACT_CODES[row["Act"]], act_name=row["Act"],
-            section=_section(row["Section Number"]),
-            title=_clean(row["Bracket Text"]), text=_clean(row["Clause"]),
-            description=_clean(row["Description"]) or None,
-            source=f"{STATUTES_FILE} (indialawacts.in, not an official source)"))
+            act=act, act_name=row["Act"], section=_section(raw), jurisdiction=jurisdiction,
+            title=title, text=_clean(row["Clause"]),
+            description=_clean(row["Description"]) or None, source=unofficial))
+        counts["statutes from the workbook"] += 1
+    with EXTRA_STATUTES_FILE.open(encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            session.add(Statute(act=row["act"], act_name=ACT_NAMES[row["act"]],
+                                section=row["section"], jurisdiction=NATIONAL,
+                                title=row["title"], text=row["text"], source=row["source"]))
+            counts["statutes from the Act PDFs"] += 1
     session.flush()
-    statutes = {(s.act, s.section): s for s in session.scalars(select(Statute))}
+    statutes = {(s.act, s.section): s for s in session.scalars(
+        select(Statute).where(Statute.jurisdiction == NATIONAL))}
 
-    for row in _rows(folder / MAPPINGS_FILE, "Combined"):
-        old_act = row["Pair"].split()[0]
-        old_ref = _clean(row["Old Section"])
-        subject = _clean(row["Subject"])
-        simple = re.fullmatch(r"\d+-?[A-Z]{0,2}", old_ref)
-        old = statutes.get((old_act, _section(old_ref))) if simple else None
-        score = similarity(subject, old.title) if old else None
-
-        if old_act == "IPC":
-            state, reason = "BLOCKED", IPC_BLOCK_REASON
-        elif score is not None and score >= TITLE_THRESHOLD:
-            state = "TITLE_MATCHED"
-            reason = "The titles agree. This is a consistency check, not a legal review."
-        else:
-            state = "NEEDS_REVIEW"
-            if old:
-                reason = "The titles do not agree closely enough."
-            elif simple:
-                reason = "The old section is missing from the statute data."
-            else:
-                reason = "The old reference is blank, new, or not a single section."
-
-        session.add(Transition(
-            old_act=old_act, old_ref=old_ref or None,
-            # A blocked row must not link to a section it may be wrong about.
-            old_statute_id=old.id if old and state != "BLOCKED" else None,
-            new_act=PAIRS[old_act], new_ref=_clean(row["New Section"]), subject=subject,
-            summary=_clean(row["Summary"]), state=state, state_reason=reason,
-            title_similarity=score))
+    with MAPPINGS_FILE.open(encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            subject = row["subject"].strip()
+            if subject.lower() == "subject" or row["old_ref"].lower().endswith("sections"):
+                counts["table headings skipped"] += 1
+                continue
+            new_ref = _tidy_ref(row["new_ref"])
+            new = statutes.get((row["new_act"], _base(new_ref) or ""))
+            olds = old_sections(row["old_ref"]) or [None]
+            for section in olds:
+                old = statutes.get((row["old_act"], section)) if section else None
+                score = max([similarity(subject, s.title) for s in (old, new) if s], default=None)
+                if section is None:
+                    state = "NEW_PROVISION"
+                elif score is not None and score >= TITLE_THRESHOLD:
+                    state = "TITLES_MATCH"
+                else:
+                    state = "FROM_TABLE"
+                session.add(Transition(
+                    old_act=row["old_act"], old_ref=section or row["old_ref"] or None,
+                    old_statute_id=old.id if old else None, new_act=row["new_act"],
+                    new_ref=new_ref, new_statute_id=new.id if new else None, subject=subject,
+                    summary=row["summary"], state=state, title_similarity=score,
+                    state_reason=f"Comparison table, page {row['page']}: {row['source']}"))
+                counts[f"mappings {row['old_act']} {state}"] += 1
     session.commit()
-    return excluded
+    return counts
+
+
+def rebuild(engine, folder: Path) -> Counter:
+    """Replace the statute and mapping tables. Other tables are not touched."""
+    tables = [Transition.__table__, Statute.__table__]
+    Base.metadata.drop_all(engine, tables=tables)
+    Base.metadata.create_all(engine, tables=tables[::-1])
+    with Session(engine) as session:
+        return import_all(session, folder)
 
 
 def resolve(session: Session, text: str) -> tuple[list[Statute], list[str]]:
     """Return (matched statutes, unresolved citations).
 
     A section is matched only when the text names exactly one Act. With none
-    or several, choosing an Act would be a guess.
+    or several, choosing an Act would be a guess. State amendments are not
+    matched, because a judgment's state is not known.
     """
     named = acts(text)
     matched: dict[int, Statute] = {}
     unresolved = []
     for citation in sorted(citations(text)):
-        kind, section = citation.split(":")
+        kind, section = citation.split(":", 1)
         statute = None
         if kind == "S" and len(named) == 1:
             statute = session.scalar(select(Statute).where(
-                Statute.act == next(iter(named)),
+                Statute.act == next(iter(named)), Statute.jurisdiction == NATIONAL,
                 Statute.section == section.split("(")[0]))
         if statute:
             matched[statute.id] = statute
@@ -163,25 +216,32 @@ def resolve(session: Session, text: str) -> tuple[list[Statute], list[str]]:
 
 
 def public_transitions(session: Session, statute: Statute) -> list[Transition]:
+    """Links from an old section to the new law."""
     return list(session.scalars(select(Transition).where(
-        Transition.old_statute_id == statute.id, Transition.state == "REVIEWED")))
+        Transition.old_statute_id == statute.id).order_by(Transition.id)))
+
+
+def replaced(session: Session, statute: Statute) -> list[Transition]:
+    """Links from older law to a new section."""
+    return list(session.scalars(select(Transition).where(
+        Transition.new_statute_id == statute.id,
+        or_(Transition.old_statute_id.is_not(None), Transition.state == "NEW_PROVISION"))
+        .order_by(Transition.id)))
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
+    args = [a for a in sys.argv[1:] if a != "--rebuild"]
+    if len(args) != 1:
         raise SystemExit(__doc__)
     engine = make_engine()
-    with Session(engine) as session:
-        excluded = import_all(session, Path(sys.argv[1]))
-        print("database:", engine.url.render_as_string(hide_password=True))
-        print("left out (state amendments, not national sections):", len(excluded))
-        for item in excluded:
-            print("  ", item)
-        print("statutes:", session.scalar(select(func.count()).select_from(Statute)))
-        states = Counter((t.old_act, t.state) for t in session.scalars(select(Transition)))
-        print("transitions:", sum(states.values()))
-        for (act, state), count in sorted(states.items()):
-            print(f"  {act:5} {state:14} {count}")
+    if "--rebuild" in sys.argv:
+        counts = rebuild(engine, Path(args[0]))
+    else:
+        with Session(engine) as session:
+            counts = import_all(session, Path(args[0]))
+    print("database:", engine.url.render_as_string(hide_password=True))
+    for name, count in sorted(counts.items()):
+        print(f"  {name:40} {count}")
 
 
 if __name__ == "__main__":

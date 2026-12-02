@@ -1,0 +1,343 @@
+# Plain-English meanings of words often used in Indian judgments.
+# Written for this app as general explanations. They are not legal advice,
+# and a word can have a narrower meaning in a particular law.
+# `also` lists other forms of the word that should match the same entry.
+version: dictionary-1
+terms:
+  - term: acquittal
+    also: [acquitted, acquit]
+    meaning: A court's decision that the accused is not guilty of the charge.
+  - term: adjournment
+    also: [adjourned]
+    meaning: Putting off a hearing to a later date.
+  - term: affidavit
+    meaning: A written statement that a person swears or affirms is true.
+  - term: alibi
+    meaning: A claim that the accused was somewhere else when the crime happened.
+  - term: amicus curiae
+    meaning: A lawyer asked by the court to help it understand an issue, without representing either side.
+  - term: anticipatory bail
+    meaning: Bail asked for before an arrest, by someone who fears being arrested.
+  - term: appellant
+    meaning: The person or party who has appealed against a lower court's decision.
+  - term: appellate
+    meaning: Related to an appeal, where a higher court reviews a lower court's decision.
+  - term: arbitration
+    also: [arbitrator, arbitral]
+    meaning: Settling a dispute outside court through a neutral person called an arbitrator.
+  - term: bail
+    meaning: Release of an accused person from custody while the case continues, usually on conditions.
+  - term: bailable offence
+    meaning: An offence for which the accused has a right to be released on bail.
+  - term: non-bailable offence
+    meaning: An offence for which bail is not a right, so the court decides whether to grant it.
+  - term: bench
+    meaning: The judge or group of judges hearing a case.
+  - term: bona fide
+    meaning: In good faith, honestly and without intent to deceive.
+  - term: burden of proof
+    meaning: The duty of one side to prove a fact to the court.
+  - term: caveat
+    meaning: A notice asking a court not to pass an order without first hearing the person who filed it.
+  - term: certiorari
+    meaning: A writ by which a higher court cancels an order of a lower court or authority.
+  - term: charge sheet
+    also: [chargesheet]
+    meaning: The police report sent to the court after an investigation, listing the accusations and evidence.
+  - term: cognizable offence
+    meaning: A serious offence for which police can arrest without a warrant and start investigating without court permission.
+  - term: cognizance
+    meaning: When a court formally takes notice of an offence so that the case can begin.
+  - term: compoundable
+    meaning: An offence that can be settled between the parties, ending the case.
+  - term: condonation of delay
+    meaning: A court excusing a party for filing something late.
+  - term: contempt of court
+    meaning: Disobeying a court's order or disrespecting the court, which can be punished.
+  - term: conviction
+    also: [convicted, convict]
+    meaning: A court's finding that the accused is guilty of an offence.
+  - term: cross-examination
+    also: [cross examination, cross-examined]
+    meaning: Questioning of a witness by the other side's lawyer.
+  - term: decree
+    meaning: The formal order that finally decides the rights of the parties in a civil case.
+  - term: de novo
+    meaning: Starting again from the beginning, as if for the first time.
+  - term: defendant
+    meaning: The person or party against whom a civil case is filed.
+  - term: deposition
+    meaning: A witness's statement given under oath and recorded for the court.
+  - term: dismissed
+    also: [dismissal]
+    meaning: Rejected by the court.
+  - term: estoppel
+    meaning: A rule that stops a person from going back on something they said or did earlier, if others relied on it.
+  - term: ex parte
+    meaning: Done or decided with only one side present.
+  - term: examination-in-chief
+    meaning: The first questioning of a witness by the lawyer who called that witness.
+  - term: FIR
+    also: [first information report]
+    meaning: First Information Report. The first written report of a cognizable offence recorded by the police.
+  - term: habeas corpus
+    meaning: A writ asking that a detained person be brought before the court, to check whether the detention is legal.
+  - term: hostile witness
+    meaning: A witness who turns against the side that called them.
+  - term: impugned
+    meaning: Challenged. An impugned order is the order being challenged in the case.
+  - term: injunction
+    meaning: A court order telling someone to do, or stop doing, something.
+  - term: inter alia
+    meaning: Among other things.
+  - term: interim
+    meaning: Temporary, until a final decision is made.
+  - term: interlocutory
+    meaning: Made during a case, before the final decision.
+  - term: judgment
+    meaning: The court's decision in a case, with the reasons for it.
+  - term: jurisdiction
+    meaning: The power of a court to hear and decide a particular case.
+  - term: limitation
+    also: [barred by limitation, period of limitation]
+    meaning: The time limit within which a case must be filed. A case filed after it is barred by limitation.
+  - term: locus standi
+    meaning: The right to bring a case to court.
+  - term: maintainable
+    also: [maintainability]
+    meaning: Allowed to be heard by the court under the law.
+  - term: mala fide
+    also: [mala fides]
+    meaning: In bad faith, with a dishonest purpose.
+  - term: mandamus
+    meaning: A writ ordering a public authority to do its legal duty.
+  - term: mens rea
+    meaning: A guilty mind, meaning the intention or knowledge needed for a crime.
+  - term: modus operandi
+    meaning: The way a crime or act is usually carried out.
+  - term: obiter dicta
+    also: [obiter]
+    meaning: Remarks by a judge that are not essential to the decision and are not binding.
+  - term: ordinance
+    meaning: A temporary law made by the government when the legislature is not in session.
+  - term: per curiam
+    meaning: A decision given by the court as a whole, not by one named judge.
+  - term: per incuriam
+    meaning: A decision made by mistake, without considering a relevant law or ruling.
+  - term: perjury
+    meaning: Lying under oath.
+  - term: petitioner
+    meaning: The person or party who files a petition asking the court for something.
+  - term: plaint
+    meaning: The written statement that starts a civil case, setting out the claim.
+  - term: plaintiff
+    meaning: The person or party who files a civil case.
+  - term: precedent
+    meaning: An earlier court decision that guides or binds later cases.
+  - term: prima facie
+    meaning: At first sight, based on what is seen before a full examination.
+  - term: proviso
+    meaning: A part of a law that adds a condition or exception to the main rule.
+  - term: quash
+    also: [quashed, quashing]
+    meaning: To cancel an order, charge or proceeding.
+  - term: ratio decidendi
+    also: [ratio]
+    meaning: The legal reason on which a decision is based. It binds later cases.
+  - term: remand
+    also: [remanded]
+    meaning: Sending a case back to a lower court, or sending an accused person back to custody, depending on context.
+  - term: res judicata
+    meaning: A rule that a matter already decided by a court cannot be argued again between the same parties.
+  - term: respondent
+    meaning: The person or party who answers a petition or appeal.
+  - term: review petition
+    meaning: A request asking a court to look again at its own decision.
+  - term: revision
+    meaning: A higher court checking whether a lower court acted correctly and within its powers.
+  - term: set aside
+    meaning: Cancelled by a higher court.
+  - term: special leave petition
+    also: [SLP]
+    meaning: A request asking the Supreme Court for permission to appeal against a decision.
+  - term: stay
+    also: [stayed]
+    meaning: A court order that temporarily stops something from happening or being enforced.
+  - term: sub judice
+    meaning: Being considered by a court, so not yet decided.
+  - term: summons
+    meaning: A court order telling a person to appear before it.
+  - term: suo motu
+    also: [suo moto]
+    meaning: Done by the court on its own, without anyone asking.
+  - term: surety
+    meaning: A person who promises the court that the accused will appear, and may have to pay if they do not.
+  - term: tribunal
+    meaning: A body set up to decide certain kinds of disputes, working like a specialised court.
+  - term: ultra vires
+    meaning: Beyond the legal powers of the person or authority who acted.
+  - term: vakalatnama
+    meaning: A document by which a person appoints a lawyer to act for them in court.
+  - term: warrant
+    meaning: A written order from a court, for example to arrest a person or search a place.
+  - term: writ
+    meaning: A formal written order from a High Court or the Supreme Court.
+  - term: writ petition
+    meaning: A case asking a High Court or the Supreme Court to issue a writ, often to protect rights.
+  - term: quo warranto
+    meaning: A writ asking a person to show by what right they hold a public office.
+  - term: prohibition
+    meaning: In writs, an order stopping a lower court or tribunal from acting beyond its powers.
+  - term: decree-holder
+    meaning: The person in whose favour a decree has been passed.
+  - term: judgment-debtor
+    meaning: The person against whom a decree has been passed and who must comply with it.
+  - term: execution
+    meaning: In civil cases, the process of enforcing a decree.
+  - term: attachment
+    meaning: Holding a person's property under a court order, often to recover money owed.
+  - term: specific performance
+    meaning: A court order making a party carry out what they promised in a contract.
+  - term: damages
+    meaning: Money a court orders one party to pay another for loss or harm.
+  - term: compensation
+    meaning: Money paid to make up for loss, injury or harm.
+  - term: costs
+    meaning: The legal expenses of a case, which a court may order one side to pay.
+  - term: solatium
+    meaning: Extra money paid as comfort for distress, for example when land is taken by the government.
+  - term: acquisition
+    meaning: In land cases, the government taking private land for a public purpose, with compensation.
+  - term: easement
+    meaning: A right to use someone else's land in a certain way, such as a right of way.
+  - term: eviction
+    also: [evict, evicted]
+    meaning: Legally removing a person from property they occupy.
+  - term: lessee
+    meaning: A tenant who takes property on lease.
+  - term: lessor
+    meaning: The owner who gives property on lease.
+  - term: mesne profits
+    meaning: Money owed by someone who wrongly occupied property, for the time they occupied it.
+  - term: probate
+    meaning: Court approval that a will is genuine and valid.
+  - term: intestate
+    meaning: Dying without a valid will.
+  - term: legal representatives
+    also: [LRs, legal heirs]
+    meaning: The people who represent a person who has died, usually the heirs.
+  - term: alimony
+    meaning: Money one spouse is ordered to pay the other after separation or divorce.
+  - term: maintenance
+    meaning: Money a person must pay to support a spouse, child or parent.
+  - term: restitution of conjugal rights
+    meaning: A court order asking a spouse who left without good reason to return.
+  - term: abetment
+    also: [abet, abettor]
+    meaning: Helping, encouraging or plotting with someone to commit an offence.
+  - term: culpable homicide
+    meaning: Causing death with the intention or knowledge that it is likely to cause death.
+  - term: criminal conspiracy
+    meaning: An agreement between two or more people to commit an illegal act.
+  - term: grievous hurt
+    meaning: Serious injury, as defined in criminal law.
+  - term: cognizable
+    meaning: Allowing the police to arrest without a warrant.
+  - term: discharge
+    also: [discharged]
+    meaning: Releasing an accused person before trial because there is not enough evidence to proceed.
+  - term: framing of charges
+    meaning: The court formally stating the offences the accused must answer at trial.
+  - term: accused
+    meaning: The person charged with an offence.
+  - term: complainant
+    meaning: The person who made the complaint about an offence.
+  - term: prosecution
+    meaning: The side that brings a criminal case against the accused, usually the State.
+  - term: public prosecutor
+    meaning: The government lawyer who conducts criminal cases for the State.
+  - term: investigation
+    meaning: The police process of collecting evidence about an offence.
+  - term: custody
+    meaning: Being held by the police or in prison, or the care of a child, depending on context.
+  - term: probation
+    meaning: Releasing an offender on good behaviour under supervision, instead of sending them to prison.
+  - term: commutation
+    also: [commuted]
+    meaning: Replacing a punishment with a lighter one.
+  - term: remission
+    meaning: Reducing the length of a sentence.
+  - term: parole
+    meaning: Temporary release of a prisoner on conditions.
+  - term: admissible
+    also: [admissibility, inadmissible]
+    meaning: Allowed to be used as evidence in court. Inadmissible evidence cannot be used.
+  - term: circumstantial evidence
+    meaning: Evidence that points to a fact indirectly, rather than proving it directly.
+  - term: dying declaration
+    meaning: A statement by a person who is dying, about the cause of their death.
+  - term: confession
+    meaning: An accused person admitting to the offence.
+  - term: presumption
+    meaning: Something the court assumes to be true unless it is proved otherwise.
+  - term: beyond reasonable doubt
+    meaning: The high level of proof needed to convict in a criminal case.
+  - term: preponderance of probabilities
+    meaning: The level of proof in civil cases, meaning more likely than not.
+  - term: natural justice
+    meaning: Basic fairness, including the right to be heard and the right to an unbiased decision-maker.
+  - term: audi alteram partem
+    meaning: Hear the other side. No one should be judged without a chance to respond.
+  - term: fundamental rights
+    also: [fundamental right]
+    meaning: Basic rights guaranteed to people by Part III of the Constitution.
+  - term: Article 32
+    meaning: The constitutional right to go directly to the Supreme Court to protect fundamental rights.
+  - term: Article 226
+    meaning: The power of High Courts to issue writs to protect rights and for other purposes.
+  - term: legislature
+    meaning: The body that makes laws, such as Parliament or a State Assembly.
+  - term: notification
+    meaning: An official government announcement, usually published in the Gazette.
+  - term: gazette
+    meaning: The official government publication where laws and notifications are published.
+  - term: statute
+    also: [statutory]
+    meaning: A written law passed by a legislature.
+  - term: enactment
+    meaning: A law that has been passed, or the act of passing it.
+  - term: repeal
+    also: [repealed]
+    meaning: Cancelling a law so that it no longer applies.
+  - term: amendment
+    meaning: A change made to a law or document.
+  - term: interpretation
+    meaning: Working out what the words of a law mean.
+  - term: misconceived
+    meaning: Based on a wrong understanding of the law or facts.
+  - term: miscellaneous application
+    meaning: A request made in an existing case, for example asking the court to clarify or change its order.
+  - term: clarification
+    meaning: A request for the court to explain what its order means.
+  - term: affirmed
+    also: [affirm]
+    meaning: Upheld or confirmed by a higher court.
+  - term: allowed
+    meaning: When a court allows an appeal or petition, it accepts it and grants what was asked.
+  - term: disposed of
+    meaning: Finished by the court, with or without granting relief.
+  - term: relief
+    meaning: What a party asks the court to give or order.
+  - term: litigation
+    meaning: The process of taking a dispute to court.
+  - term: litigant
+    meaning: A person involved in a court case.
+  - term: senior counsel
+    also: [learned senior counsel]
+    meaning: An experienced lawyer given the title of senior advocate.
+  - term: learned counsel
+    meaning: A polite way judges refer to a lawyer.
+  - term: hon'ble
+    meaning: Short for honourable, used for judges.
+  - term: reportable
+    meaning: A judgment chosen to be published in law reports because it may guide future cases.

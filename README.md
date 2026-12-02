@@ -41,12 +41,12 @@ the next time you start it. Only run one copy at a time.
 
 | Data | Problem | What the app does |
 |---|---|---|
-| IPC to BNS mappings (533) | Most old section numbers are missing, and some of the others are on the wrong row | Blocks all of them |
-| CrPC and IEA mappings (743) | Titles were compared, but no lawyer has reviewed them | Hides them until their state is `REVIEWED` (there is no screen for this yet) |
-| Statutes (3,696) | From an unofficial website. The paper says 3,502. Some sections are missing, such as CrPC 24, 164A, 357C and 436A | Labels them as not legally reviewed, and gives the model only their titles |
-| CPC 9A and 35-A | State amendments that were listed as national sections | Leaves them out |
+| Old-to-new mappings | The old workbook lost or shifted most IPC section numbers when it was made from the comparison PDFs | Rebuilt from the original PDFs by reading their table structure (`app/comparison_pdf.py`, saved in `resources/law_mappings.csv`). The 1,284 table rows give 1,318 links, all shown: 1,219 have section titles that agree, 60 come only from the table and 39 are new provisions. Each link says how it was made. They have not been checked by a lawyer |
+| Statutes (3,757) | Most come from an unofficial website. The paper says 3,502. The workbook lacked 59 sections that the tables mention, such as IPC 191 and CrPC 436A | Adds those 59 from the Act PDFs (`resources/extra_statutes.csv`). Shows each section's source, and gives the model section text up to 1,200 characters |
+| CPC 9A and 35-A | State amendments that were listed as national sections | Keeps them, labelled Maharashtra and Uttar Pradesh. They are never used to look up a judgment's citations |
 | Cue words | The expert-reviewed list was not found. `Indian_Legal_Cue_Words_Research_Lexicon.xlsx` says its 1,393 added entries are not lawyer-validated, and the other 31 come from a "prior discussion" | Uses the provisional rules in `backend/resources/cue_words.yaml` first. If none match, 627 workbook phrases can suggest a role and 630 are only hints that always need review. The other 167 are not used. Operative or Deontic roles suggested by the workbook always need review |
-| Legal dictionary and human ratings | Not found (`jargon_lexicon.txt` is empty) | Does not use them |
+| Legal dictionary | Not found (`jargon_lexicon.txt` is empty) | A new dictionary of 156 terms (`resources/legal_dictionary.yaml`), written for this app and not checked by a lawyer. It is shown in a Dictionary tab and in each judgment, and meanings are sent to the model when rewriting |
+| Human ratings | The paper's ratings were not found | Not invented. Readers can rate how easy a result was to understand (1 to 5), and reviewers can rate legal faithfulness. Reviewers can download them from `/api/v1/ratings.csv` with the reviewer code |
 | Judgment PDFs (48,294) | 1,429 are empty, 1,178 are marked as another language and 907 have no matching CSV row. Some have scanned pages or are over 100 pages. Most JUDIS files have 4 extra bytes before the PDF | Lists 44,780 for search, but **not all of them can be opened**: 55 of 60 in a random sample could be read. Removes the 4 bytes only if they match the file's length exactly. The PDFs stay in their original folder, so moving it stops them opening. Headnotes are not yet separated from judgments |
 | Judgment text (10,000) | Supreme Court only, 1950 to 1993. Some case IDs repeat. Some names were changed, such as "Section K. Hirajee" | Keeps every judgment, and only treats "Section" as a citation when a number follows it |
 
@@ -58,7 +58,7 @@ making this app public.
 - Public hosting, user accounts, rate limits, malware scanning and isolated PDF
   processing
 - URL input, OCR for scanned pages, and choosing only some pages or paragraphs
-- The legal dictionary, and screens for reviewing mappings and statutes
+- A screen for downloading ratings (use `/api/v1/ratings.csv` for now)
 - C1/C2/C3 experiments, the evaluation benchmark and the research dashboard
 - Notes, bookmarks, and views of rights, duties and decisions
 - Testing on PostgreSQL, vector search (pgvector), Docker and monitoring

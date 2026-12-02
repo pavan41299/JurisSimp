@@ -41,7 +41,12 @@ function ok(name, cond, detail = '') {
     ok(`${label} passes the accessibility scan`, found.length === 0, found.join(', '));
     await page.setViewportSize({ width: 390, height: 844 });
     const extra = await page.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth);
-    ok(`${label} has no sideways scroll at phone width`, extra <= 1, `${extra}px`);
+    // Name the elements that stick out, so a failure says what to fix.
+    const widest = extra > 1 ? await page.evaluate(() => [...document.querySelectorAll('main *')]
+      .filter(e => e.getBoundingClientRect().right > window.innerWidth + 1)
+      .map(e => `${e.tagName}.${String(e.className).slice(0, 60)} ${Math.round(e.getBoundingClientRect().right)}px: ${(e.textContent || '').trim().slice(0, 50)}`)
+      .slice(-4).join(' || ')) : '';
+    ok(`${label} has no sideways scroll at phone width`, extra <= 1, `${extra}px ${widest}`);
     await page.setViewportSize({ width: 1280, height: 900 });
   }
 
@@ -50,7 +55,7 @@ function ok(name, cond, detail = '') {
   const jobId = docs.find(d => d.title === TITLE).job.id;
   const saved = (await (await page.request.get(`${BASE}/api/v1/jobs/${jobId}/draft`)).json()).units;
   // The SIMPLIFIED version opens first.
-  const storyTab = main.getByRole('button', { name: 'SIMPLIFIED version' });
+  const storyTab = main.getByRole('button', { name: 'SIMPLIFIED version', exact: true });
   ok('SIMPLIFIED version opens first', await storyTab.getAttribute('aria-pressed') === 'true');
   await main.getByRole('heading', { name: 'SIMPLIFIED version' }).waitFor({ timeout: 15000 });
   const storyData = await (await page.request.get(`${BASE}/api/v1/jobs/${jobId}/story`)).json();
@@ -133,7 +138,7 @@ function ok(name, cond, detail = '') {
   const openMs = Date.now() - opening;
   ok('review opens within 5 seconds', openMs < 5000, `${openMs}ms`);
   ok('every part is shown at first', await units.count() === TOTAL, await units.count());
-  const status = main.getByRole('status');
+  const status = main.getByRole('status').filter({ hasText: 'required decisions' });
   ok('progress is shown', (await status.innerText()) === `0 of ${REQUIRED} required decisions made. ${REQUIRED} left.`, await status.innerText());
 
   const filter = main.getByLabel('Show only parts that still need a decision');
@@ -161,7 +166,8 @@ function ok(name, cond, detail = '') {
 
   // Check the look of every tab, at desktop and phone width.
   for (const [name, wait] of [['Simplify', 'What happens next'], ['Library', 'Judgment library'],
-    ['My documents', 'My documents'], ['Statutes', 'Find a section'], ['Review', 'Reviewer sign-in']]) {
+    ['My documents', 'My documents'], ['Statutes', 'Find a section'], ['Dictionary', 'Legal dictionary'],
+    ['Review', 'Reviewer sign-in']]) {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
     await main.getByRole('heading', { name: wait, exact: true }).waitFor({ timeout: 15000 });

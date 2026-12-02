@@ -93,6 +93,26 @@ class Unit(Base):
     job: Mapped[Job] = relationship(back_populates="units")
 
 
+class Rating(Base):
+    """A person's 1 to 5 rating of a result.
+
+    UNDERSTANDING comes from the document's owner (how easy it was to follow).
+    FAITHFULNESS comes from a reviewer (how well it kept the legal meaning).
+    """
+    __tablename__ = "ratings"
+    __table_args__ = (UniqueConstraint("job_id", "kind", "rater"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    score: Mapped[int]
+    # The owner's workspace hash, or the reviewer's typed name.
+    rater: Mapped[str] = mapped_column(String(120))
+    comment: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    job: Mapped[Job] = relationship(
+        backref=backref("ratings", cascade="all, delete-orphan"))
+
+
 class Story(Base):
     """The SIMPLIFIED version of one job. See app/story.py."""
     __tablename__ = "stories"
