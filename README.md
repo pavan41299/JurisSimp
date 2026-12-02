@@ -13,11 +13,35 @@ does not prove that a rewrite is legally accurate.
 1. Open Ollama. The app uses the `qwen3:4b` model.
 2. Double-click `start.cmd`.
 3. Open http://127.0.0.1:8000
-4. To review results, open the **Review** tab and enter the reviewer code shown
-   in the start window. The code changes each time the app starts.
 
-Press Ctrl+C in the start window to stop the app. An interrupted job continues
-the next time you start it. Only run one copy at a time.
+Keep the black start window open while you use the app. Closing it, or pressing
+Ctrl+C in it, stops the app. An interrupted job continues the next time you
+start it. Only run one copy at a time.
+
+`start.cmd` runs `start.ps1`, which checks that Ollama is running and then
+starts the web server (`uvicorn`) from `backend\.venv`. The server shows the
+website from `frontend\out` and does the simplifying in the background.
+
+### First time on a new computer
+
+1. Install [Ollama](https://ollama.com), then run `ollama pull qwen3:4b`.
+2. Install Python 3.12 and [uv](https://docs.astral.sh/uv/). In `backend`, run
+   `uv venv --python 3.12 .venv` and then
+   `uv pip install --python .venv\Scripts\python.exe -r requirements.txt`.
+3. Install Node.js. In `frontend`, run `npm.cmd install` and `npm.cmd run build`.
+4. Load the data (see Development below), then double-click `start.cmd`.
+
+## Reading a judgment
+
+Each finished judgment has four views:
+
+- **Full summary**: the whole judgment from beginning to end in one block of
+  easy paragraphs. It is written after the SIMPLIFIED version, from its
+  chapters and the court's orders. It takes a few minutes on this computer.
+- **SIMPLIFIED version**: the judgment told as a short story in chapters.
+- **Full judgment**: every sentence rewritten, in the original order.
+- **By component**: the rewritten sentences grouped as facts, issues,
+  reasoning, laws, duties and rights, and the court's orders.
 
 ## How it works
 
@@ -30,12 +54,12 @@ the next time you start it. Only run one copy at a time.
    dates, deadlines, parties, duties, conditions, negatives, outcomes and who
    said what.
 5. If a rewrite fails, tries once more. If that fails too, keeps the original.
-6. Holds the result until a reviewer decides every flagged part, confirms that
-   they compared the whole document, and releases it. Edits that fail a
-   critical check cannot be saved.
-   Until then, the document's owner can read a labelled draft but cannot
-   download it. The owner chose this on 1 December 2026. It differs from the
-   original design (`02_HLD.md`), so reconsider it before any public launch.
+6. Shows the result as soon as it is done, ready to read and download. Parts
+   that the checks flagged are highlighted so readers can compare them with the
+   original. **Nobody checks the result by hand.** The owner removed the
+   reviewer step on 2 December 2026 because this is a fun app, not a legal
+   service. The original design (`02_HLD.md`) required human review, so
+   reconsider this before any serious public launch.
 
 ## Data problems to fix
 
@@ -46,7 +70,7 @@ the next time you start it. Only run one copy at a time.
 | CPC 9A and 35-A | State amendments that were listed as national sections | Keeps them, labelled Maharashtra and Uttar Pradesh. They are never used to look up a judgment's citations |
 | Cue words | The expert-reviewed list was not found. `Indian_Legal_Cue_Words_Research_Lexicon.xlsx` says its 1,393 added entries are not lawyer-validated, and the other 31 come from a "prior discussion" | Uses the provisional rules in `backend/resources/cue_words.yaml` first. If none match, 627 workbook phrases can suggest a role and 630 are only hints that always need review. The other 167 are not used. Operative or Deontic roles suggested by the workbook always need review |
 | Legal dictionary | Not found (`jargon_lexicon.txt` is empty) | A new dictionary of 156 terms (`resources/legal_dictionary.yaml`), written for this app and not checked by a lawyer. It is shown in a Dictionary tab and in each judgment, and meanings are sent to the model when rewriting |
-| Human ratings | The paper's ratings were not found | Not invented. Readers can rate how easy a result was to understand (1 to 5), and reviewers can rate legal faithfulness. Reviewers can download them from `/api/v1/ratings.csv` with the reviewer code |
+| Human ratings | The paper's ratings were not found | Not invented. Readers can rate how easy a result was to understand and how well it kept the meaning (1 to 5). Download them from http://127.0.0.1:8000/api/v1/ratings.csv |
 | Judgment PDFs (48,294) | 1,429 are empty, 1,178 are marked as another language and 907 have no matching CSV row. Some have scanned pages or are over 100 pages. Most JUDIS files have 4 extra bytes before the PDF | Lists 44,780 for search, but **not all of them can be opened**: 55 of 60 in a random sample could be read. Removes the 4 bytes only if they match the file's length exactly. The PDFs stay in their original folder, so moving it stops them opening. Headnotes are not yet separated from judgments |
 | Judgment text (10,000) | Supreme Court only, 1950 to 1993. Some case IDs repeat. Some names were changed, such as "Section K. Hirajee" | Keeps every judgment, and only treats "Section" as a citation when a number follows it |
 
@@ -58,7 +82,7 @@ making this app public.
 - Public hosting, user accounts, rate limits, malware scanning and isolated PDF
   processing
 - URL input, OCR for scanned pages, and choosing only some pages or paragraphs
-- A screen for downloading ratings (use `/api/v1/ratings.csv` for now)
+- A button for downloading ratings (use `/api/v1/ratings.csv` for now)
 - C1/C2/C3 experiments, the evaluation benchmark and the research dashboard
 - Notes, bookmarks, and views of rights, duties and decisions
 - Testing on PostgreSQL, vector search (pgvector), Docker and monitoring
@@ -80,9 +104,8 @@ them with the paper's scores.
   not encrypted or backed up by this app.**
 - Documents are linked to a browser cookie. Clearing it loses access to them but
   does not delete them.
-- A reviewer can see every document waiting for review, as well as released
-  results. Reviewers type their own names, so the app does not verify who they
-  are.
+- Anyone using this computer can download every rating from
+  `/api/v1/ratings.csv`. Readers are numbered, not named.
 
 ## Development
 

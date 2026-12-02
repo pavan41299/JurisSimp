@@ -4,15 +4,13 @@
 import csv
 import hashlib
 import io
-import hmac
-import os
 import re
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -23,16 +21,19 @@ from .db import Statute, make_engine
 from .export import TYPES, export
 from .ingest import MAX_BYTES, UnreadableDocument, check_text, read_pdf
 from . import glossary
+from .acts import ACTS, section_key
 from .kb import NATIONAL, public_transitions, replaced
 from .llm import Model, OllamaModel
-from .models import Document, Job, Judgment, PdfJudgment, Rating, Story, Unit, now
+from .models import Document, Job, Judgment, PdfJudgment, Rating, Story, Summary, now
 from .pipeline import fkgl
-from .verify import verify
-from .worker import Worker, queue_story, story_versions
+from .worker import Worker, queue_story, queue_summary, story_versions, summary_versions
 
 WEB_FILES = Path(__file__).resolve().parents[2] / "frontend" / "out"
 COOKIE = "juris_workspace"
 ACTIVE = ("QUEUED", "RUNNING")
+# Statuses used before review was removed on 2 December 2026.
+OLD_FINISHED = ("REVIEW_REQUIRED", "RELEASED")
+RATING_KINDS = ("UNDERSTANDING", "FAITHFULNESS")
 
 
 class TextIn(BaseModel):
@@ -44,26 +45,12 @@ class JobIn(BaseModel):
     document_id: str
 
 
-class DecisionIn(BaseModel):
-    action: Literal["ACCEPT", "EDIT", "KEEP_ORIGINAL"]
-    text: str | None = Field(default=None, max_length=20_000)
-    reviewer: str = Field(min_length=2, max_length=120)
-    rationale: str = Field(min_length=3, max_length=2_000)
-
-
 class RatingIn(BaseModel):
+    # UNDERSTANDING: how easy it was to understand.
+    # FAITHFULNESS: how well it kept the meaning of the original.
+    kind: Literal["UNDERSTANDING", "FAITHFULNESS"] = "UNDERSTANDING"
     score: int = Field(ge=1, le=5)
     comment: str | None = Field(default=None, max_length=1_000)
-
-
-class ReviewerRatingIn(RatingIn):
-    reviewer: str = Field(min_length=2, max_length=120)
-
-
-class ReleaseIn(BaseModel):
-    reviewer: str = Field(min_length=2, max_length=120)
-    # The reviewer must confirm that they compared the whole document.
-    confirm_full_review: Literal[True]
 
 
 def document_json(d: Document) -> dict:
@@ -78,30 +65,30 @@ def job_json(j: Job) -> dict:
             "error": j.error}
 
 
-def unit_json(u: Unit, draft: bool) -> dict:
-    data = {"ordinal": u.ordinal, "page": u.page, "role": u.role, "source": u.source,
-            "final": u.final, "original_kept": u.final == u.source, "grade": u.grade}
-    if draft:
-        data |= {"disposition": u.disposition, "reasons": u.reasons,
-                 "attempts": u.attempts, "decision": u.decision,
-                 "decided_by": u.decided_by, "rationale": u.rationale}
-    return data
+def unit_json(u) -> dict:
+    # "disposition" and "reasons" say which parts the automatic checks flagged,
+    # so readers know to compare them with the original.
+    return {"ordinal": u.ordinal, "page": u.page, "role": u.role, "source": u.source,
+            "final": u.final, "original_kept": u.final == u.source, "grade": u.grade,
+            "disposition": u.disposition, "reasons": u.reasons}
 
 
-def result_json(j: Job, draft: bool) -> dict:
-    return {"job": job_json(j), "title": j.document.title, "reviewer": j.reviewer,
-            "released_at": j.released_at, "manifest": j.manifest,
+def result_json(j: Job) -> dict:
+    return {"job": job_json(j), "title": j.document.title,
+            "finished_at": j.released_at, "manifest": j.manifest,
             "original_grade": fkgl(j.document.text),
             "final_grade": fkgl("\n\n".join(u.final for u in j.units)),
             "originals_kept": sum(u.final == u.source for u in j.units),
             "glossary": glossary.find(j.document.text),
-            "units": [unit_json(u, draft) for u in j.units]}
+            "units": [unit_json(u) for u in j.units]}
 
 
-def create_app(engine=None, model: Model | None = None, reviewer_token: str | None = None,
-               start_worker: bool = True) -> FastAPI:
+def create_app(engine=None, model: Model | None = None, start_worker: bool = True) -> FastAPI:
     engine = engine or make_engine()
-    reviewer_token = reviewer_token or os.environ.get("JURIS_REVIEWER_TOKEN", "")
+    with Session(engine) as session:
+        # Results that were waiting for review, or released, are now just done.
+        session.execute(update(Job).where(Job.status.in_(OLD_FINISHED)).values(status="DONE"))
+        session.commit()
     worker = Worker(engine, model or OllamaModel())
 
     @asynccontextmanager
@@ -122,7 +109,7 @@ def create_app(engine=None, model: Model | None = None, reviewer_token: str | No
         response = await call_next(request)
         path = request.url.path
         if path.startswith("/api/"):
-            # Judgment text and drafts must not be left in the browser's cache.
+            # Judgment text must not be left in the browser's cache.
             response.headers["Cache-Control"] = "no-store"
         elif not path.startswith("/_next/static/"):
             # Without this, a browser can keep showing an old page after an
@@ -143,15 +130,8 @@ def create_app(engine=None, model: Model | None = None, reviewer_token: str | No
                                 max_age=365 * 24 * 3600)
         return hashlib.sha256(token.encode()).hexdigest()
 
-    def require_reviewer(x_reviewer_token: Annotated[str, Header()] = "") -> None:
-        # With no token configured, nobody can act as a reviewer.
-        if not reviewer_token or not hmac.compare_digest(
-                x_reviewer_token.encode(), reviewer_token.encode()):
-            raise HTTPException(403, "A valid reviewer token is required.")
-
     Db = Annotated[Session, Depends(db)]
     Owner = Annotated[str, Depends(workspace)]
-    reviewer_only = [Depends(require_reviewer)]
 
     def own_document(s: Session, owner: str, document_id: str) -> Document:
         d = s.get(Document, document_id)
@@ -165,22 +145,11 @@ def create_app(engine=None, model: Model | None = None, reviewer_token: str | No
             raise HTTPException(404, "Not found.")
         return j
 
-    def released_job(s: Session, owner: str, job_id: str) -> Job:
+    def finished_job(s: Session, owner: str, job_id: str) -> Job:
         j = own_job(s, owner, job_id)
-        if j.status != "RELEASED":
-            raise HTTPException(409, "A reviewer has not released this result yet.")
+        if j.status != "DONE":
+            raise HTTPException(409, "This judgment has not finished processing.")
         return j
-
-    def lock_for_review(s: Session, job_id: str) -> Job:
-        """Take a write lock so a decision and a release cannot overlap."""
-        locked = s.execute(update(Job).where(Job.id == job_id, Job.status == "REVIEW_REQUIRED")
-                           .values(status="REVIEW_REQUIRED")).rowcount
-        if not locked:
-            s.rollback()
-            if s.get(Job, job_id) is None:
-                raise HTTPException(404, "Not found.")
-            raise HTTPException(409, "This result is not open for review.")
-        return s.get(Job, job_id, populate_existing=True)
 
     def save(s: Session, owner: str, title: str, kind: str, text: str,
              pages: list[dict], raw: bytes) -> dict:
@@ -193,7 +162,6 @@ def create_app(engine=None, model: Model | None = None, reviewer_token: str | No
     @app.get("/api/v1/health")
     def health(s: Db):
         return {"status": "ok", "model": worker.model.name,
-                "reviewer_enabled": bool(reviewer_token),
                 "judgments": s.scalar(select(func.count()).select_from(Judgment)),
                 "pdf_judgments": s.scalar(select(func.count()).select_from(PdfJudgment)),
                 "statutes": s.scalar(select(func.count()).select_from(Statute))}
@@ -257,7 +225,7 @@ def create_app(engine=None, model: Model | None = None, reviewer_token: str | No
         s.delete(own_document(s, owner, document_id))
         s.commit()
 
-    # ---- Jobs and released results ----
+    # ---- Jobs and results ----
     @app.post("/api/v1/jobs", status_code=202)
     def create_job(body: JobIn, s: Db, owner: Owner):
         d = own_document(s, owner, body.document_id)
@@ -295,23 +263,11 @@ def create_app(engine=None, model: Model | None = None, reviewer_token: str | No
 
     @app.get("/api/v1/jobs/{job_id}/result")
     def get_result(job_id: str, s: Db, owner: Owner):
-        return result_json(released_job(s, owner, job_id), draft=False)
+        return result_json(finished_job(s, owner, job_id))
 
-    @app.get("/api/v1/jobs/{job_id}/draft")
-    def get_draft(job_id: str, s: Db, owner: Owner):
-        """Let the owner read an unreviewed draft. It can never be exported."""
-        j = own_job(s, owner, job_id)
-        if j.status != "REVIEW_REQUIRED":
-            raise HTTPException(409, "There is no draft to read. Check the status in My documents.")
-        data = result_json(j, draft=False) | {"draft": True}
-        # Say why parts were flagged, but leave out AI attempts and reviewer notes.
-        for item, u in zip(data["units"], j.units, strict=True):
-            item |= {"disposition": u.disposition, "reasons": u.reasons}
-        return data
-
-    # ---- SIMPLIFIED version. It is never reviewed or exported. ----
+    # ---- SIMPLIFIED version. It is not exported. ----
     def story_json(j: Job) -> dict:
-        if j.status not in ("REVIEW_REQUIRED", "RELEASED"):
+        if j.status != "DONE":
             raise HTTPException(409, "This judgment has not finished processing.")
         st = j.story
         ready = st is not None and st.status == "READY"
@@ -351,62 +307,47 @@ def create_app(engine=None, model: Model | None = None, reviewer_token: str | No
         s.expire_all()
         return story_json(own_job(s, owner, job_id))
 
+    # ---- Full summary: the whole judgment in one block. Not exported. ----
+    def summary_json(j: Job) -> dict:
+        if j.status != "DONE":
+            raise HTTPException(409, "This judgment has not finished processing.")
+        sm, st = j.summary, j.story
+        ready = sm is not None and sm.status == "READY"
+        return {"status": sm.status if sm else "NONE",
+                "story_ready": st is not None and st.status == "READY",
+                "error": sm.error if sm else None,
+                "outdated": ready and sm.manifest != summary_versions(worker.model),
+                "paragraphs": sm.paragraphs if ready else [],
+                "checked": ready and not sm.problems}
+
+    @app.get("/api/v1/jobs/{job_id}/summary")
+    def get_summary(job_id: str, s: Db, owner: Owner):
+        return summary_json(own_job(s, owner, job_id))
+
+    @app.post("/api/v1/jobs/{job_id}/summary", status_code=202)
+    def create_summary(job_id: str, s: Db, owner: Owner):
+        """Create it, retry it, or write it again with newer rules."""
+        current = summary_json(own_job(s, owner, job_id))
+        if not current["story_ready"]:
+            raise HTTPException(409, "The SIMPLIFIED version must be ready first.")
+        if current["status"] == "NONE":
+            queue_summary(s, job_id)
+        elif current["status"] == "FAILED" or current["outdated"]:
+            s.execute(update(Summary).where(Summary.job_id == job_id,
+                                            Summary.status == current["status"])
+                      .values(status="QUEUED", error=None))
+            s.commit()
+        worker.wake()
+        s.expire_all()
+        return summary_json(own_job(s, owner, job_id))
+
     @app.get("/api/v1/jobs/{job_id}/export")
     def export_result(job_id: str, format: Literal["txt", "json", "pdf", "docx"],
                       s: Db, owner: Owner):
-        j = released_job(s, owner, job_id)
+        j = finished_job(s, owner, job_id)
         return Response(export(j, format), media_type=TYPES[format], headers={
             "Content-Disposition": f'attachment; filename="judgment-{j.id}.{format}"',
             "X-Content-Type-Options": "nosniff"})
-
-    # ---- Review ----
-    @app.get("/api/v1/reviews", dependencies=reviewer_only)
-    def list_reviews(s: Db):
-        return [job_json(j) | {"title": j.document.title} for j in s.scalars(
-            select(Job).where(Job.status == "REVIEW_REQUIRED").order_by(Job.created_at))]
-
-    @app.get("/api/v1/reviews/{job_id}", dependencies=reviewer_only)
-    def get_review(job_id: str, s: Db):
-        j = s.get(Job, job_id)
-        if j is None or j.status not in ("REVIEW_REQUIRED", "RELEASED"):
-            raise HTTPException(404, "Not found.")
-        return result_json(j, draft=True)
-
-    @app.post("/api/v1/reviews/{job_id}/units/{ordinal}", dependencies=reviewer_only)
-    def decide(job_id: str, ordinal: int, body: DecisionIn, s: Db):
-        j = lock_for_review(s, job_id)
-        u = s.scalar(select(Unit).where(Unit.job_id == j.id, Unit.ordinal == ordinal))
-        if u is None:
-            raise HTTPException(404, "Not found.")
-        if body.action == "EDIT":
-            text = (body.text or "").strip()
-            report = verify(u.source, text)
-            if report.verdict == "REJECT":
-                # A reviewer cannot override a known critical problem.
-                raise HTTPException(422, {
-                    "message": "This edit changes important legal details.",
-                    "problems": [f"{f.check}: {f.message}" for f in report.findings]})
-            u.final = text
-            u.reasons = [f"{f.check}: {f.message}" for f in report.findings]
-        elif body.action == "KEEP_ORIGINAL":
-            u.final = u.source
-        u.grade = fkgl(u.final)
-        u.decision, u.decided_by, u.rationale = body.action, body.reviewer, body.rationale
-        s.commit()
-        return unit_json(u, draft=True)
-
-    @app.post("/api/v1/reviews/{job_id}/release", dependencies=reviewer_only)
-    def release(job_id: str, body: ReleaseIn, s: Db):
-        j = lock_for_review(s, job_id)
-        if not j.units or [u.ordinal for u in j.units] != list(range(j.total_units or 0)):
-            raise HTTPException(409, "Some parts of the judgment are missing.")
-        pending = [u.ordinal for u in j.units
-                   if u.disposition == "NEEDS_REVIEW" and not u.decision]
-        if pending:
-            raise HTTPException(409, f"{len(pending)} part(s) still need a decision.")
-        j.status, j.reviewer, j.released_at = "RELEASED", body.reviewer, now()
-        s.commit()
-        return job_json(j)
 
     # ---- Library and statutes ----
     @app.get("/api/v1/library")
@@ -448,11 +389,42 @@ def create_app(engine=None, model: Model | None = None, reviewer_token: str | No
                 "state_versions": [{"jurisdiction": x.jurisdiction, "title": x.title,
                                     "text": x.text, "source": x.source} for x in rows[1:]]}
 
+    @app.get("/api/v1/acts")
+    def acts(s: Db):
+        rows = dict(s.execute(select(Statute.act, func.min(Statute.act_name))
+                              .group_by(Statute.act)).all())
+        counts = dict(s.execute(select(Statute.act, func.count(func.distinct(Statute.section)))
+                                .group_by(Statute.act)).all())
+        # By the year the Act was passed, oldest first. Unknown Acts go last.
+        order = sorted(rows, key=lambda a: (ACTS.get(a, {}).get("year", 9999), a.upper()))
+        return [{"act": a, "name": rows[a], "short": ACTS.get(a, {}).get("short", a),
+                 "year": ACTS.get(a, {}).get("year"),
+                 "about": ACTS.get(a, {}).get("about", ""), "sections": counts[a]}
+                for a in order]
+
+    @app.get("/api/v1/acts/{act}/sections")
+    def act_sections(act: str, s: Db):
+        rows = s.execute(select(Statute.section, Statute.title, Statute.jurisdiction)
+                         .where(func.lower(Statute.act) == act.lower())).all()
+        if not rows:
+            raise HTTPException(404, "This Act is not in the statute data.")
+        sections: dict[str, dict] = {}
+        for section, title, place in rows:
+            item = sections.setdefault(section, {"section": section, "title": title,
+                                                 "places": []})
+            if place == NATIONAL:
+                item["title"] = title
+            item["places"].append(place)
+        return [{"section": i["section"], "title": i["title"],
+                 # Set only when the section exists in state law alone, such as CPC 9A.
+                 "state_only": None if NATIONAL in i["places"] else ", ".join(i["places"])}
+                for i in sorted(sections.values(), key=lambda i: section_key(i["section"]))]
+
     @app.get("/api/v1/dictionary")
     def dictionary(q: str = ""):
         return {"version": glossary.version(), "terms": glossary.entries(q[:80])}
 
-    # ---- Ratings. Real ratings from people, kept for research. ----
+    # ---- Ratings from readers, kept for research. ----
     def save_rating(s: Session, job: Job, kind: str, rater: str, body: RatingIn) -> dict:
         rating = s.scalar(select(Rating).where(
             Rating.job_id == job.id, Rating.kind == kind, Rating.rater == rater))
@@ -466,36 +438,30 @@ def create_app(engine=None, model: Model | None = None, reviewer_token: str | No
     @app.get("/api/v1/jobs/{job_id}/rating")
     def my_rating(job_id: str, s: Db, owner: Owner):
         j = own_job(s, owner, job_id)
-        r = s.scalar(select(Rating).where(Rating.job_id == j.id, Rating.kind == "UNDERSTANDING",
-                                          Rating.rater == owner))
-        return {"kind": "UNDERSTANDING", "score": r.score if r else None,
-                "comment": r.comment if r else None}
+        mine = {r.kind: r for r in s.scalars(select(Rating).where(
+            Rating.job_id == j.id, Rating.rater == owner))}
+        return {kind: {"score": mine[kind].score if kind in mine else None,
+                       "comment": mine[kind].comment if kind in mine else None}
+                for kind in RATING_KINDS}
 
     @app.post("/api/v1/jobs/{job_id}/rating")
     def rate(job_id: str, body: RatingIn, s: Db, owner: Owner):
         j = own_job(s, owner, job_id)
-        if j.status not in ("REVIEW_REQUIRED", "RELEASED"):
+        if j.status != "DONE":
             raise HTTPException(409, "You can rate it once it has finished processing.")
-        return save_rating(s, j, "UNDERSTANDING", owner, body)
+        return save_rating(s, j, body.kind, owner, body)
 
-    @app.post("/api/v1/reviews/{job_id}/rating", dependencies=reviewer_only)
-    def rate_as_reviewer(job_id: str, body: ReviewerRatingIn, s: Db):
-        j = s.get(Job, job_id)
-        if j is None or j.status not in ("REVIEW_REQUIRED", "RELEASED"):
-            raise HTTPException(404, "Not found.")
-        return save_rating(s, j, "FAITHFULNESS", body.reviewer, body)
-
-    @app.get("/api/v1/ratings.csv", dependencies=reviewer_only)
+    @app.get("/api/v1/ratings.csv")
     def export_ratings(s: Db):
-        """All ratings. Owners are not identified, only numbered per document."""
+        """All ratings. Readers are not identified, only numbered."""
         buffer = io.StringIO()
         writer = csv.writer(buffer)
         writer.writerow(["job_id", "title", "model", "kind", "rater", "score", "comment", "rated_at"])
         seen: dict[str, int] = {}
         for r in s.scalars(select(Rating).order_by(Rating.created_at)):
-            rater = r.rater
-            if r.kind == "UNDERSTANDING":
-                rater = f"reader {seen.setdefault(r.rater, len(seen) + 1)}"
+            # Ratings saved before 2 December 2026 may hold a reviewer's typed name.
+            rater = (f"reader {seen.setdefault(r.rater, len(seen) + 1)}"
+                     if re.fullmatch(r"[0-9a-f]{64}", r.rater) else r.rater)
             writer.writerow([r.job_id, r.job.document.title, r.job.manifest.get("model", ""),
                              r.kind, rater, r.score, r.comment or "", r.created_at.isoformat()])
         return Response(buffer.getvalue(), media_type="text/csv; charset=utf-8", headers={

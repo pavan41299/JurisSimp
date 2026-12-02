@@ -9,7 +9,7 @@ Starts the app on a temporary COPY of the database, runs ui.js in Edge, then
 stops the app. Your real data is not changed. Screenshots, downloads and
 results.json are written to e2e/output/<time>. Takes about four minutes.
 """
-import os, re, secrets, socket, sqlite3, subprocess, sys, time
+import os, re, socket, sqlite3, subprocess, sys, time
 from pathlib import Path
 
 import httpx
@@ -35,7 +35,7 @@ print("output folder:", out, flush=True)
 def snapshot():
     db = sqlite3.connect(f"file:{real.as_posix()}?mode=ro", uri=True)
     try:
-        return (db.execute("select id, status, reviewer from jobs order by id").fetchall(),
+        return (db.execute("select id, status from jobs order by id").fetchall(),
                 db.execute("select count(*) from units").fetchone(),
                 db.execute("select count(*) from units where decision is not null").fetchone())
     finally:
@@ -60,7 +60,6 @@ with socket.socket() as probe:
 
 before = snapshot()
 base = f"http://127.0.0.1:{PORT}"
-token = secrets.token_urlsafe(18)
 backend = root / "backend"
 log = out / "server.log"
 with log.open("wb") as f:
@@ -68,8 +67,7 @@ with log.open("wb") as f:
         [str(backend / ".venv/Scripts/python.exe"), "-m", "uvicorn", "app.main:create_app",
          "--factory", "--host", "127.0.0.1", "--port", str(PORT), "--workers", "1"],
         cwd=backend, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-        env=os.environ | {"DATABASE_URL": f"sqlite:///{(out / 'copy.db').as_posix()}",
-                          "JURIS_REVIEWER_TOKEN": token})
+        env=os.environ | {"DATABASE_URL": f"sqlite:///{(out / 'copy.db').as_posix()}"})
 code = 1
 try:
     for _ in range(60):
@@ -81,7 +79,7 @@ try:
     else:
         raise SystemExit("The app did not start:\n" + log.read_text(errors="replace"))
     code = subprocess.run(["node", str(here / "ui.js")], cwd=here, env=os.environ | {
-        "OUT": str(out), "TOKEN": token, "BASE": base,
+        "OUT": str(out), "BASE": base,
         "PDF_ID": sys.argv[1] if len(sys.argv) > 1 else "12801"}).returncode
 finally:
     # Stops only the app this test started.

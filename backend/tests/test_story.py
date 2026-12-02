@@ -10,7 +10,7 @@ from app.models import Job, Story
 from app.story import (CHAPTER_CHARS, MAX_CHAPTER_CHARS, check_story, clean_heading,
                        group_parts, write_chapter)
 from app.worker import run_story
-from test_api import DECISION, REVIEWER, TOKEN, EchoModel, Env
+from test_api import EchoModel, Env
 
 SOURCE = ("The appellant bought the shop from Ram Lal on 04.01.1977 for Rs. 5,000. "
           "He alleged that the tenant had not paid rent for two months. "
@@ -216,7 +216,7 @@ def env(tmp_path):
     e = Env(tmp_path / "story.db")
     e.client.close()
     e.model = StoryModel()
-    e.app = create_app(e.engine, e.model, TOKEN, start_worker=False)
+    e.app = create_app(e.engine, e.model, start_worker=False)
     e.client = TestClient(e.app)
     yield e
     e.client.close()
@@ -246,9 +246,6 @@ def test_story_is_created_automatically_and_is_private(env):
 
     other = TestClient(env.app)
     assert other.get(url).status_code == other.post(url).status_code == 404
-    # A story must not make the result or its downloads available.
-    assert env.client.get(f"/api/v1/jobs/{job}/result").status_code == 409
-    assert env.client.get(f"/api/v1/jobs/{job}/export?format=txt").status_code == 409
 
 
 def test_older_jobs_can_get_a_story(env):
@@ -320,17 +317,10 @@ def test_deleting_the_document_while_writing_removes_the_story(env):
         assert s.query(Job).count() == s.query(Story).count() == 0
 
 
-def test_release_does_not_change_or_export_the_story(env):
+def test_the_story_is_not_exported(env):
     _, job = env.new_job()
     env.run(job)
     run_story(env.engine, env.model, story_id(env, job))
-    url, review = f"/api/v1/jobs/{job}/story", f"/api/v1/reviews/{job}"
-    before = env.client.get(url).json()
-    for u in env.client.get(review, headers=REVIEWER).json()["units"]:
-        env.client.post(f"{review}/units/{u['ordinal']}", headers=REVIEWER,
-                        json=DECISION | {"action": "KEEP_ORIGINAL"}).raise_for_status()
-    env.client.post(f"{review}/release", headers=REVIEWER, json={
-        "reviewer": "Test Reviewer", "confirm_full_review": True}).raise_for_status()
-    assert env.client.get(url).json() == before
+    assert env.client.get(f"/api/v1/jobs/{job}/story").json()["status"] == "READY"
     exported = env.client.get(f"/api/v1/jobs/{job}/export?format=json").json()
     assert not {"story", "chapters"} & set(exported)

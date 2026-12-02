@@ -2,13 +2,6 @@
 $ErrorActionPreference = 'Stop'
 $backend = Join-Path $PSScriptRoot 'backend'
 
-# Create a new reviewer code each time, so it is never saved to disk.
-$bytes = New-Object byte[] 18
-$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($bytes)
-$rng.Dispose()
-$env:JURIS_REVIEWER_TOKEN = [Convert]::ToBase64String($bytes).Replace('+', '-').Replace('/', '_')
-
 try {
     Invoke-RestMethod 'http://127.0.0.1:11434/api/version' -TimeoutSec 3 | Out-Null
 } catch {
@@ -16,8 +9,7 @@ try {
 }
 
 Write-Host ''
-Write-Host '  Open:          http://127.0.0.1:8000'
-Write-Host "  Reviewer code: $env:JURIS_REVIEWER_TOKEN"
+Write-Host '  Open: http://127.0.0.1:8000'
 Write-Host ''
 
 Set-Location $backend

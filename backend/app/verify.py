@@ -1,7 +1,7 @@
 """Compare a rewrite with its source.
 
 PASS means no known problem was detected. It does not mean the rewrite is
-legally equivalent, and it never replaces human review before publication.
+legally equivalent.
 """
 from __future__ import annotations
 

@@ -13,10 +13,10 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import extract, llm, nlp, story, verify
+from . import extract, llm, nlp, story, summary, verify
 from .ingest import page_at
 from .llm import Model, ModelUnavailable
-from .models import Job, Story, Unit
+from .models import Job, Story, Summary, Unit, now
 from .nlp import split_sentences
 from .pipeline import simplify_unit
 
@@ -93,7 +93,7 @@ def _process(session: Session, model: Model, job_id: str) -> None:
             grade=r.grade))
         session.commit()
 
-    if _set_status(session, job_id, "RUNNING", "REVIEW_REQUIRED"):
+    if _set_status(session, job_id, "RUNNING", "DONE", released_at=now()):
         queue_story(session, job_id)
 
 
@@ -163,7 +163,58 @@ def _tell(session: Session, model: Model, story_id: int) -> None:
             model, title, group, whole, f"{number} of {len(groups)}"))
         if not _save_story(session, story_id, "RUNNING", chapters=list(chapters)):
             return
-    _save_story(session, story_id, "RUNNING", status="READY")
+    if _save_story(session, story_id, "RUNNING", status="READY"):
+        queue_summary(session, record.job_id)
+
+
+# ---- Full summary. Written after the SIMPLIFIED version is ready. ----
+def summary_versions(model: Model) -> dict:
+    return story_versions(model) | {"summary_prompt": llm.SUMMARY_PROMPT_VERSION,
+                                    "summary": summary.SUMMARY_VERSION}
+
+
+def queue_summary(session: Session, job_id: str) -> None:
+    try:
+        if session.scalar(select(Summary.id).where(Summary.job_id == job_id)) is None:
+            session.add(Summary(job_id=job_id))
+            session.commit()
+    except IntegrityError:
+        session.rollback()
+
+
+def _save_summary(session: Session, summary_id: int, before: str, **values) -> bool:
+    changed = session.execute(update(Summary).where(Summary.id == summary_id,
+                                                    Summary.status == before)
+                              .values(**values)).rowcount == 1
+    session.commit()
+    return changed
+
+
+def run_summary(engine, model: Model, summary_id: int) -> None:
+    with Session(engine, expire_on_commit=False) as session:
+        if not _save_summary(session, summary_id, "QUEUED", status="RUNNING", error=None):
+            return
+        try:
+            job = session.get(Summary, summary_id).job
+            if job.story is None or job.story.status != "READY":
+                _save_summary(session, summary_id, "RUNNING", status="FAILED",
+                              error="The SIMPLIFIED version must be ready first.")
+                return
+            title, chapters, units = job.document.title, list(job.story.chapters), list(job.units)
+            session.commit()  # end the transaction before the slow model calls
+            result = summary.write_summary(model, title, chapters, units)
+            _save_summary(session, summary_id, "RUNNING", status="READY",
+                          paragraphs=result["paragraphs"], problems=result["problems"],
+                          manifest=summary_versions(model))
+        except ModelUnavailable:
+            session.rollback()
+            _save_summary(session, summary_id, "RUNNING", status="FAILED",
+                          error="The language model is unavailable. Start Ollama, then try again.")
+        except Exception as error:
+            session.rollback()
+            log.error("summary %s failed: %s", summary_id, type(error).__name__)
+            _save_summary(session, summary_id, "RUNNING", status="FAILED",
+                          error="The full summary could not be written. You can try again.")
 
 
 class Worker:
@@ -176,6 +227,8 @@ class Worker:
         with Session(self.engine) as session:
             session.execute(update(Job).where(Job.status == "RUNNING").values(status="QUEUED"))
             session.execute(update(Story).where(Story.status == "RUNNING").values(status="QUEUED"))
+            session.execute(update(Summary).where(Summary.status == "RUNNING")
+                            .values(status="QUEUED"))
             session.commit()
         self._thread.start()
 
@@ -190,7 +243,7 @@ class Worker:
 
     def _loop(self) -> None:
         while not self._stop.is_set():
-            job_id = story_id = None
+            job_id = story_id = summary_id = None
             try:
                 with Session(self.engine) as session:
                     job_id = session.scalar(
@@ -198,13 +251,18 @@ class Worker:
                     if not job_id:
                         story_id = session.scalar(select(Story.id).where(
                             Story.status == "QUEUED").order_by(Story.created_at))
+                    if not job_id and not story_id:
+                        summary_id = session.scalar(select(Summary.id).where(
+                            Summary.status == "QUEUED").order_by(Summary.created_at))
                 if job_id:
                     run_job(self.engine, self.model, job_id)
                 elif story_id:
                     run_story(self.engine, self.model, story_id)
+                elif summary_id:
+                    run_summary(self.engine, self.model, summary_id)
             except Exception as error:
                 log.error("worker error: %s", type(error).__name__)
-                job_id = story_id = None
-            if not job_id and not story_id:
+                job_id = story_id = summary_id = None
+            if not job_id and not story_id and not summary_id:
                 self._wake.wait(timeout=2)
                 self._wake.clear()

@@ -56,13 +56,15 @@ class Job(Base):
     __tablename__ = "jobs"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
-    # QUEUED, RUNNING, REVIEW_REQUIRED, RELEASED, FAILED or CANCELLED
+    # QUEUED, RUNNING, DONE, FAILED or CANCELLED
     status: Mapped[str] = mapped_column(String(20), default="QUEUED", index=True)
     total_units: Mapped[int | None]
     finished_units: Mapped[int] = mapped_column(default=0)
     error: Mapped[str | None] = mapped_column(Text)
     manifest: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Only set on results released by a reviewer before review was removed.
     reviewer: Mapped[str | None] = mapped_column(String(120))
+    # When processing finished.
     released_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=now)
     document: Mapped[Document] = relationship(back_populates="jobs")
@@ -127,3 +129,20 @@ class Story(Base):
     created_at: Mapped[datetime] = mapped_column(default=now)
     job: Mapped[Job] = relationship(
         backref=backref("story", cascade="all, delete-orphan", uselist=False))
+
+
+class Summary(Base):
+    """The full summary of one job: the whole judgment in one block. See app/summary.py."""
+    __tablename__ = "summaries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), unique=True)
+    # QUEUED, RUNNING, READY or FAILED
+    status: Mapped[str] = mapped_column(String(20), default="QUEUED", index=True)
+    paragraphs: Mapped[list] = mapped_column(JSON, default=list)
+    # Problems the checks still found after every attempt. Shown as a note.
+    problems: Mapped[list] = mapped_column(JSON, default=list)
+    manifest: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    job: Mapped[Job] = relationship(
+        backref=backref("summary", cascade="all, delete-orphan", uselist=False))

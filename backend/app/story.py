@@ -4,7 +4,7 @@ Chapters are written from the ORIGINAL text, not from the rewritten parts, so
 mistakes in those rewrites are not repeated. A summary can leave details out,
 so these checks mainly look for details that were ADDED. They do not
 understand meaning, and can miss mistakes such as two people being swapped.
-A reviewer checks the parts, not the story, so it is never "reviewed".
+Nobody checks it by hand.
 """
 from __future__ import annotations
 

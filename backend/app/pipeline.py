@@ -31,7 +31,7 @@ class UnitResult:
     source: str
     final: str
     # MACHINE_PASSED, NEEDS_REVIEW or ORIGINAL_RETAINED. None of these means
-    # the text has been approved. Only a human reviewer can approve it.
+    # the text has been checked by a person.
     disposition: str
     reasons: list[str] = field(default_factory=list)
     unresolved_citations: list[str] = field(default_factory=list)

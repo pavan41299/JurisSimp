@@ -10,14 +10,12 @@ type Job = {
   finished_units: number; error: string | null; title?: string;
 };
 type Doc = { id: string; title: string; kind: string; pages: number | null; job: Job | null };
-type Attempt = { attempt: number; candidate: string | null; verdict: string; problems: string[] };
 type Unit = {
   ordinal: number; page: number | null; role: string; source: string; final: string;
-  original_kept: boolean; grade: number | null; disposition?: string; reasons?: string[];
-  attempts?: Attempt[]; decision?: string | null; decided_by?: string | null;
+  original_kept: boolean; grade: number | null; disposition: string; reasons: string[];
 };
 type Result = {
-  job: Job; title: string; reviewer: string | null; released_at: string | null;
+  job: Job; title: string; finished_at: string | null;
   original_grade: number | null; final_grade: number | null; originals_kept: number;
   manifest: Record<string, string>; units: Unit[];
   glossary: { term: string; meaning: string }[];
@@ -39,7 +37,7 @@ type Statute = {
   state_versions: { jurisdiction: string; title: string; text: string; source: string }[];
 };
 
-const TABS = ["Simplify", "Library", "My documents", "Statutes", "Dictionary", "Review"] as const;
+const TABS = ["Simplify", "Library", "My documents", "Statutes", "Dictionary"] as const;
 type Tab = (typeof TABS)[number];
 type Tone = "pink" | "blue" | "green" | "orange" | "violet" | "indigo";
 const TAB_LOOK: Record<Tab, { tone: Tone; icon: IconName }> = {
@@ -48,7 +46,6 @@ const TAB_LOOK: Record<Tab, { tone: Tone; icon: IconName }> = {
   "My documents": { tone: "green", icon: "folder" },
   "Statutes": { tone: "orange", icon: "scales" },
   "Dictionary": { tone: "indigo", icon: "bulb" },
-  "Review": { tone: "violet", icon: "check" },
 };
 const COMPONENTS: { id: string; name: string; tone: Tone; icon: IconName }[] = [
   { id: "FACT", name: "Facts", tone: "blue", icon: "file" },
@@ -59,15 +56,11 @@ const COMPONENTS: { id: string; name: string; tone: Tone; icon: IconName }[] = [
   { id: "OPERATIVE", name: "Court's orders", tone: "indigo", icon: "gavel" },
 ];
 const STATUS_TONE: Record<string, Tone> = {
-  QUEUED: "blue", RUNNING: "blue", REVIEW_REQUIRED: "orange",
-  RELEASED: "green", FAILED: "pink", CANCELLED: "violet",
+  QUEUED: "blue", RUNNING: "blue", DONE: "green", FAILED: "pink", CANCELLED: "violet",
 };
 const SHELF: Tone[] = ["pink", "blue", "orange", "green", "violet"];
-const ACTS = ["IPC", "BNS", "CrPC", "BNSS", "IEA", "BSA", "CPC", "NI", "IDA", "HMA",
-  "COMPANIES", "RTI", "MVA", "WILDLIFE", "EPA", "BDA", "FCA"];
 const STATUS: Record<string, string> = {
-  QUEUED: "Waiting to start", RUNNING: "Simplifying", REVIEW_REQUIRED: "Waiting for review",
-  RELEASED: "Ready to read", FAILED: "Failed", CANCELLED: "Cancelled",
+  QUEUED: "Waiting to start", RUNNING: "Simplifying", DONE: "Ready to read", FAILED: "Failed", CANCELLED: "Cancelled",
 };
 
 async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -171,8 +164,7 @@ function Simplify({ onStarted }: { onStarted: () => void }) {
     <form onSubmit={submit} className="card space-y-4">
       <Heading title="Simplify a judgment">
         Upload a PDF or paste the text. A full judgment can take 10 minutes or more on this
-        computer. You can then read an unreviewed draft, but a reviewer must release the result
-        before you can download it.
+        computer. You can read and download the result as soon as it is ready.
       </Heading>
       <label className="block">
         <span className="font-medium">PDF</span>
@@ -207,7 +199,7 @@ function Simplify({ onStarted }: { onStarted: () => void }) {
         {([
           ["blue", "file", "The judgment is split up", "Each sentence is sorted into one of six components."],
           ["pink", "spark", "Each part is simplified", "Legal details are checked. If a rewrite fails, the original wording stays."],
-          ["violet", "check", "A person reviews it", "A reviewer compares every part before releasing the result."],
+          ["violet", "check", "Ready to read", "Read it as a story, in full or by component, and download it."],
         ] as const).map(([tone, icon, name, text]) => (
           <li key={name} data-tone={tone} className="flex gap-4">
             <span className="grid size-12 shrink-0 place-items-center rounded-tl-2xl rounded-br-2xl text-white"
@@ -357,28 +349,21 @@ function Summary({ result }: { result: Result }) {
   );
 }
 
-function DraftNote({ unit }: { unit: Unit }) {
-  return (
+function CheckNote({ unit }: { unit: Unit }) {
+  if (unit.disposition === "NEEDS_REVIEW") return (
     <div className="mt-4 rounded-lg border-2 border-amber-700 bg-amber-50 p-3 text-sm text-amber-950">
       <p className="flex items-center gap-2 font-bold">
-        <Icon name="alert" />Draft: not legally reviewed
+        <Icon name="alert" />Compare this part with the original
       </p>
-      {unit.disposition === "NEEDS_REVIEW" && (
-        <>
-          <p className="mt-1">This part was flagged for review:</p>
-          <ul className="list-disc pl-5">
-            {unit.reasons?.map((r) => <li key={r} className="break-words">{r}</li>)}
-          </ul>
-        </>
-      )}
-      {unit.disposition === "ORIGINAL_RETAINED" && (
-        <p className="mt-1">The app could not produce a rewrite that passed its checks.</p>
-      )}
-      {unit.disposition === "MACHINE_PASSED" && (
-        <p className="mt-1">The automatic checks found no known problem, but it can still be wrong.</p>
-      )}
+      <ul className="mt-1 list-disc pl-5">
+        {unit.reasons.map((r) => <li key={r} className="break-words">{r}</li>)}
+      </ul>
     </div>
   );
+  if (unit.disposition === "ORIGINAL_RETAINED") return (
+    <p className="mt-4 text-sm">The app could not produce a rewrite that passed its checks.</p>
+  );
+  return null;
 }
 
 // Breaks only affect the layout. Every part stays in order, word for word.
@@ -394,7 +379,7 @@ function toParagraphs(units: Unit[]): Unit[][] {
   return paragraphs;
 }
 
-function FullJudgment({ units, draft }: { units: Unit[]; draft: boolean }) {
+function FullJudgment({ units }: { units: Unit[] }) {
   return (
     <article className="card sheet" aria-labelledby="full-judgment">
       <h3 id="full-judgment" className="text-2xl">Full simplified judgment</h3>
@@ -402,19 +387,15 @@ function FullJudgment({ units, draft }: { units: Unit[]; draft: boolean }) {
         All {units.length} parts in their original order.{" "}
         <span className="underline decoration-dotted underline-offset-4">Dotted underline</span>
         {" "}means the original wording was kept.
-        {draft && (
-          <>
-            {" "}<mark className="bg-amber-100 text-stone-900">Highlighted text</mark> was flagged
-            for review. Find its part number under By component to see why. Text that is not
-            highlighted can still be wrong.
-          </>
-        )}
+        {" "}<mark className="bg-amber-100 text-stone-900">Highlighted text</mark> was flagged by
+        the automatic checks. Find its part number under By component to see why. Text that is
+        not highlighted can still be wrong.
       </p>
       <div className="max-w-[68ch] space-y-5 text-lg leading-8">
         {toParagraphs(units).map((paragraph) => (
           <p key={paragraph[0].ordinal} className="break-words">
             {paragraph.map((u) => {
-              const flagged = draft && u.disposition === "NEEDS_REVIEW";
+              const flagged = u.disposition === "NEEDS_REVIEW";
               const text = (
                 <span data-part={u.ordinal} className={u.original_kept
                   ? "underline decoration-dotted underline-offset-4" : undefined}>
@@ -439,7 +420,7 @@ function FullJudgment({ units, draft }: { units: Unit[]; draft: boolean }) {
   );
 }
 
-function ByComponent({ units, draft }: { units: Unit[]; draft: boolean }) {
+function ByComponent({ units }: { units: Unit[] }) {
   const [role, setRole] = useState("");
   return (
     <>
@@ -474,7 +455,7 @@ function ByComponent({ units, draft }: { units: Unit[]; draft: boolean }) {
                 {group.map((u) => (
                   <li key={u.ordinal} className="card">
                     <UnitText unit={u} />
-                    {draft && <DraftNote unit={u} />}
+                    <CheckNote unit={u} />
                   </li>
                 ))}
               </ol>
@@ -507,35 +488,55 @@ function RatingPicker({ label, value, onChange, low, high }: {
   );
 }
 
+type Kind = "UNDERSTANDING" | "FAITHFULNESS";
+const KINDS: Kind[] = ["UNDERSTANDING", "FAITHFULNESS"];
+type Scores = Record<Kind, number | null>;
+const NO_SCORES: Scores = { UNDERSTANDING: null, FAITHFULNESS: null };
+
 function RateResult({ jobId }: { jobId: string }) {
-  const [score, setScore] = useState<number | null>(null);
-  const [saved, setSaved] = useState<number | null>(null);
+  const [score, setScore] = useState<Scores>(NO_SCORES);
+  const [saved, setSaved] = useState<Scores>(NO_SCORES);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api<{ score: number | null }>(`/jobs/${jobId}/rating`)
-      .then((r) => { setScore(r.score); setSaved(r.score); }).catch(() => {});
+    api<Record<Kind, { score: number | null }>>(`/jobs/${jobId}/rating`).then((r) => {
+      const now = { UNDERSTANDING: r.UNDERSTANDING.score, FAITHFULNESS: r.FAITHFULNESS.score };
+      setScore(now);
+      setSaved(now);
+    }).catch(() => {});
   }, [jobId]);
+
+  const changed = KINDS.filter((k) => score[k] !== null && score[k] !== saved[k]);
 
   async function save() {
     setError("");
+    const next = { ...saved };
     try {
-      const r = await post<{ score: number }>(`/jobs/${jobId}/rating`, { score });
-      setSaved(r.score);
+      for (const kind of changed) {
+        next[kind] = (await post<{ score: number }>(`/jobs/${jobId}/rating`,
+          { kind, score: score[kind] })).score;
+      }
     } catch (e) {
       setError(message(e));
     }
+    setSaved(next);
   }
 
   return (
-    <div data-tone="green" className="card mb-6">
-      <RatingPicker label="How easy was this to understand?" value={score} onChange={setScore}
-        low="Very hard" high="Very easy" />
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        <button className="btn btn-main" disabled={score === null || score === saved}
-          onClick={save}>Save rating</button>
+    <div data-tone="green" className="card mb-6 space-y-4">
+      <RatingPicker label="How easy was this to understand?" value={score.UNDERSTANDING}
+        onChange={(n) => setScore({ ...score, UNDERSTANDING: n })} low="Very hard" high="Very easy" />
+      <RatingPicker label="How well did it keep the meaning of the original? (optional)"
+        value={score.FAITHFULNESS} onChange={(n) => setScore({ ...score, FAITHFULNESS: n })}
+        low="Poorly" high="Fully" />
+      <div className="flex flex-wrap items-center gap-3">
+        <button className="btn btn-main" disabled={changed.length === 0} onClick={save}>
+          Save rating
+        </button>
         <span role="status" className="text-sm">
-          {saved !== null && `Your rating: ${saved} out of 5. Thank you.`}
+          {saved.UNDERSTANDING !== null && `Your rating: ${saved.UNDERSTANDING} out of 5. `}
+          {saved.FAITHFULNESS !== null && `Meaning kept: ${saved.FAITHFULNESS} out of 5. `}
+          {(saved.UNDERSTANDING !== null || saved.FAITHFULNESS !== null) && "Thank you."}
         </span>
       </div>
       <Problem text={error} />
@@ -603,6 +604,118 @@ function Dictionary() {
   );
 }
 
+type SummaryData = {
+  status: "NONE" | "QUEUED" | "RUNNING" | "READY" | "FAILED"; story_ready: boolean;
+  error: string | null; outdated: boolean; paragraphs: string[]; checked: boolean;
+};
+
+function SummaryView({ jobId, onStory }: { jobId: string; onStory: () => void }) {
+  const [data, setData] = useState<SummaryData | null>(null);
+  const [error, setError] = useState("");
+  const [asked, setAsked] = useState(false);
+  const waiting = !data || data.status === "QUEUED" || data.status === "RUNNING"
+    || (data.status === "NONE" && !data.story_ready);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api<SummaryData>(`/jobs/${jobId}/summary`));
+      setError("");
+    } catch (e) {
+      setError(message(e));
+    }
+  }, [jobId]);
+
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 5000);
+    return () => clearInterval(timer);
+  }, [waiting, load]);
+
+  async function create() {
+    setAsked(true);
+    setError("");
+    try {
+      setData(await post<SummaryData>(`/jobs/${jobId}/summary`));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  // Older judgments have a SIMPLIFIED version but no summary yet: ask for one once.
+  useEffect(() => {
+    if (data?.status === "NONE" && data.story_ready && !asked) void create();
+  });
+
+  const writing = data?.status === "QUEUED" || data?.status === "RUNNING"
+    || (data?.status === "NONE" && data.story_ready);
+  return (
+    <div data-tone="blue">
+      <article className="card sheet" aria-labelledby="summary-title">
+        <h3 id="summary-title" className="text-3xl" style={{ color: "var(--deep)" }}>
+          Full summary
+        </h3>
+        <p className="mt-2 max-w-3xl text-lg">
+          The whole judgment from beginning to end, in one easy read.
+        </p>
+        <Problem text={error} />
+        {!data && !error && <Loading text="Opening the summary…" />}
+        {data && data.status === "NONE" && !data.story_ready && (
+          <div className="mt-6 flex flex-wrap items-center gap-4" aria-live="polite">
+            <ScalesArt busy className="w-16" />
+            <p className="min-w-0 flex-1 basis-64">
+              The summary is written after the SIMPLIFIED version is finished. You can{" "}
+              <button className="font-bold underline" onClick={onStory}>watch that here</button>.
+            </p>
+          </div>
+        )}
+        {writing && (
+          <div className="mt-6 flex flex-wrap items-center gap-4" aria-live="polite">
+            <ScalesArt busy className="w-16" />
+            <p className="min-w-0 flex-1 basis-64">
+              <strong>Writing the summary…</strong> This takes a few minutes on this computer.
+              You can leave this page and come back.
+            </p>
+          </div>
+        )}
+        {data?.status === "FAILED" && (
+          <div className="mt-6">
+            <Problem text={data.error ?? "The summary could not be written."} />
+            <button className="btn btn-main" onClick={create}><Icon name="spark" />Try again</button>
+          </div>
+        )}
+        {data?.status === "READY" && (
+          <>
+            <div className="mt-6 max-w-[68ch] space-y-5 text-lg leading-8">
+              {data.paragraphs.map((p, i) => (
+                <p key={i} className={`break-words ${i === data.paragraphs.length - 1
+                  && /^in the end/i.test(p) ? "rounded-r-xl border-l-8 py-2 pr-3 pl-4 font-semibold" : ""}`}
+                  style={i === data.paragraphs.length - 1 && /^in the end/i.test(p)
+                    ? { borderColor: "var(--tone)", backgroundColor: "var(--tint)" } : undefined}>
+                  {p}
+                </p>
+              ))}
+            </div>
+            <p className="mt-6 flex max-w-3xl items-start gap-2 text-sm">
+              <Icon name="bulb" className="mt-0.5 size-5 shrink-0" />
+              <span className="min-w-0 break-words">
+                Written by AI from the SIMPLIFIED version and the court&rsquo;s orders.
+                {data.checked ? " Small details are left out." :
+                  " Some details may not match the judgment exactly, so check names and numbers in the full judgment."}
+              </span>
+            </p>
+            {data.outdated && (
+              <button className="btn mt-4" onClick={create}>
+                <Icon name="spark" />Write it again with the newest rules
+              </button>
+            )}
+          </>
+        )}
+      </article>
+    </div>
+  );
+}
+
 function StoryView({ jobId }: { jobId: string }) {
   const [story, setStory] = useState<StoryData | null>(null);
   const [busy, setBusy] = useState(false);
@@ -644,12 +757,11 @@ function StoryView({ jobId }: { jobId: string }) {
         <p className="mt-2 max-w-3xl text-lg">
           The whole judgment, told as a short story from beginning to end.
         </p>
-        <p className="mt-4 flex max-w-3xl items-start gap-2 rounded-lg border-2 border-amber-700 bg-amber-50 p-3 text-amber-950">
-          <Icon name="alert" className="mt-1" />
+        <p className="mt-3 flex max-w-3xl items-start gap-2 text-sm">
+          <Icon name="bulb" className="mt-0.5 size-5 shrink-0" />
           <span className="min-w-0 break-words">
-            <strong>Written by AI from the original text. It is not legally reviewed, even after
-            the result is released.</strong> Small details are left out, and it can contain
-            mistakes. Do not rely on it. Check each chapter against the original text below it.
+            Written by AI, so small details are left out. Open &ldquo;See the original
+            text&rdquo; under any chapter to read the court&rsquo;s own words.
           </span>
         </p>
       </div>
@@ -718,8 +830,9 @@ function StoryView({ jobId }: { jobId: string }) {
                     </div>
                   </div>
                   {c.original && (
-                    <p className="mb-3 rounded-lg border-2 border-amber-700 bg-amber-50 p-3 text-sm text-amber-950">
-                      The app could not tell this part as a story safely, so this is the original text.
+                    <p className="mb-3 text-sm italic">
+                      This part is in the court&rsquo;s own words, because the AI could not retell it
+                      accurately.
                     </p>
                   )}
                   <p className="max-w-[68ch] text-lg leading-8 break-words whitespace-pre-line">{c.text}</p>
@@ -767,18 +880,16 @@ function StoryView({ jobId }: { jobId: string }) {
   );
 }
 
-function Reader({ jobId, draft, onBack }: {
-  jobId: string; draft: boolean; onBack: () => void;
-}) {
+function Reader({ jobId, onBack }: { jobId: string; onBack: () => void }) {
   const [result, setResult] = useState<Result | null>(null);
-  const [view, setView] = useState<"story" | "full" | "component">("story");
+  const [view, setView] = useState<"summary" | "story" | "full" | "component">("summary");
   const [error, setError] = useState("");
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    api<Result>(`/jobs/${jobId}/${draft ? "draft" : "result"}`)
+    api<Result>(`/jobs/${jobId}/result`)
       .then(setResult).catch((e) => setError(message(e)));
-  }, [jobId, draft]);
+  }, [jobId]);
 
   return (
     <section className="panel">
@@ -788,30 +899,21 @@ function Reader({ jobId, draft, onBack }: {
       {result && (
         <>
           <Heading title={result.title}>
-            {draft ? "Unreviewed draft" : `Reviewed by ${result.reviewer}.`}
+            Simplified by a computer. Nobody has checked it, so compare important parts with
+            the original text.
           </Heading>
-          {draft && (
-            <p role="note"
-              className="mb-4 rounded-lg border-4 border-amber-700 bg-amber-50 p-4 text-amber-950">
-              <strong>This draft has not been legally reviewed and can contain legal mistakes.</strong>{" "}
-              Do not share it or rely on it. Always check the original text. Downloads become
-              available after the result is reviewed and released.
-            </p>
-          )}
           <Summary result={result} />
-          <RateResult jobId={jobId} />
           <LegalWords words={result.glossary} />
-          {!draft && (
-            <div className="mb-4 flex flex-wrap gap-2">
-              {["pdf", "docx", "txt", "json"].map((f) => (
-                <a key={f} className="btn" href={`/api/v1/jobs/${jobId}/export?format=${f}`}>
-                  Download {f.toUpperCase()}
-                </a>
-              ))}
-            </div>
-          )}
+          <div className="mb-4 flex flex-wrap gap-2">
+            {["pdf", "docx", "txt", "json"].map((f) => (
+              <a key={f} className="btn" href={`/api/v1/jobs/${jobId}/export?format=${f}`}>
+                Download {f.toUpperCase()}
+              </a>
+            ))}
+          </div>
           <div role="group" aria-label="Choose a view" className="mb-6 flex flex-wrap gap-3">
-            {([["story", "SIMPLIFIED version", "spark"], ["full", "Full judgment", "book"],
+            {([["summary", "Full summary", "file"], ["story", "SIMPLIFIED version", "spark"],
+              ["full", "Full judgment", "book"],
               ["component", "By component", "folder"]] as const)
               .map(([id, name, icon]) => (
                 <button key={id} aria-pressed={view === id} onClick={() => setView(id)}
@@ -821,9 +923,13 @@ function Reader({ jobId, draft, onBack }: {
               ))}
           </div>
           <div key={view} className="panel">
+            {view === "summary" && <SummaryView jobId={jobId} onStory={() => setView("story")} />}
             {view === "story" && <StoryView jobId={jobId} />}
-            {view === "full" && <FullJudgment units={result.units} draft={draft} />}
-            {view === "component" && <ByComponent units={result.units} draft={draft} />}
+            {view === "full" && <FullJudgment units={result.units} />}
+            {view === "component" && <ByComponent units={result.units} />}
+          </div>
+          <div className="mt-10">
+            <RateResult jobId={jobId} />
           </div>
         </>
       )}
@@ -831,9 +937,9 @@ function Reader({ jobId, draft, onBack }: {
   );
 }
 
-function Documents({ onReview }: { onReview: () => void }) {
+function Documents() {
   const [docs, setDocs] = useState<Doc[] | null>(null);
-  const [open, setOpen] = useState<{ id: string; draft: boolean } | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const reading = open !== null;
@@ -870,7 +976,7 @@ function Documents({ onReview }: { onReview: () => void }) {
     await load();
   }
 
-  if (open) return <Reader jobId={open.id} draft={open.draft} onBack={() => setOpen(null)} />;
+  if (open) return <Reader jobId={open} onBack={() => setOpen(null)} />;
 
   return (
     <section>
@@ -904,25 +1010,10 @@ function Documents({ onReview }: { onReview: () => void }) {
                 <progress className="mt-4" aria-label="Parts done"
                   value={job.finished_units} max={job.total_units} />
               ) : null}
-              {job?.status === "REVIEW_REQUIRED" && (
-                <p className="mt-3 max-w-3xl">
-                  Simplifying is finished: all {job.total_units} parts are done. You can read the
-                  unreviewed draft now. A reviewer must compare every part with the original and
-                  release the result before you can download it.
-                </p>
-              )}
               <Problem text={job?.error ?? ""} />
               <div className="mt-4 flex flex-wrap gap-3">
-                {job?.status === "REVIEW_REQUIRED" && (
-                  <>
-                    <button className="btn btn-main"
-                      onClick={() => setOpen({ id: job.id, draft: true })}>Read draft</button>
-                    <button className="btn" onClick={onReview}>Go to Review</button>
-                  </>
-                )}
-                {job?.status === "RELEASED" && (
-                  <button className="btn btn-main"
-                    onClick={() => setOpen({ id: job.id, draft: false })}>Read</button>
+                {job?.status === "DONE" && (
+                  <button className="btn btn-main" onClick={() => setOpen(job.id)}>Read</button>
                 )}
                 {job?.status === "FAILED" && (
                   <button className="btn" onClick={() => act(() => post(`/jobs/${job.id}/retry`))}>
@@ -952,19 +1043,96 @@ function Documents({ onReview }: { onReview: () => void }) {
   );
 }
 
+type ActInfo = {
+  act: string; name: string; short: string; year: number | null; about: string; sections: number;
+};
+type SectionItem = { section: string; title: string; state_only: string | null };
+const ACT_TONES: Tone[] = ["pink", "blue", "orange", "green", "violet", "indigo"];
+
+function StatuteDetail({ found }: { found: Statute }) {
+  return (
+    <article className="card sheet panel max-w-4xl" aria-live="polite">
+      <h3 className="text-2xl">{found.act}, Section {found.section}: {found.title}</h3>
+      <p className="my-3 inline-block rounded-full border-2 px-3 text-sm font-bold"
+        style={{ borderColor: "var(--tone)", color: "var(--deep)" }}>
+        {found.jurisdiction === "India" ? "National law" : `${found.jurisdiction} only`}
+      </p>
+      <p className="break-words whitespace-pre-line">{found.text}</p>
+      <p className="mt-3 text-sm break-words">Source: {found.source}</p>
+      {[["Became in the new law", found.new_law], ["Replaces in the old law", found.old_law]]
+        .map(([heading, links]) => (links as Link[]).length > 0 && (
+          <section key={heading as string} className="mt-6">
+            <h4 className="font-display text-xl font-bold">{heading as string}</h4>
+            <ul className="mt-2 space-y-3">
+              {(links as Link[]).map((n, i) => (
+                <li key={i} className="rounded-r-xl border-l-8 py-2 pr-3 pl-4"
+                  style={{ borderColor: "var(--tone)", backgroundColor: "var(--tint)" }}>
+                  <strong>{n.section ? `${n.act} ${n.section}` : `New in ${found.act}`}</strong>
+                  {n.subject && `: ${n.subject}`}
+                  {n.summary && <span className="mt-1 block text-sm">{n.summary}</span>}
+                  <span className="mt-1 block text-xs">{n.how}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      {found.new_law.length === 0 && found.old_law.length === 0 && (
+        <p className="mt-6">No link to an older or newer law is listed for this section.</p>
+      )}
+      {found.state_versions.map((v) => (
+        <section key={v.jurisdiction} className="mt-6 rounded-lg border-2 border-amber-700 bg-amber-50 p-4 text-amber-950">
+          <h4 className="font-display text-xl font-bold">{v.jurisdiction} version</h4>
+          <p className="font-semibold">{v.title}</p>
+          <p className="mt-2 text-sm break-words whitespace-pre-line">{v.text}</p>
+          <p className="mt-2 text-xs break-words">Source: {v.source}</p>
+        </section>
+      ))}
+    </article>
+  );
+}
+
+function scrollToId(id: string) {
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  requestAnimationFrame(() => document.getElementById(id)
+    ?.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" }));
+}
+
 function Statutes() {
-  const [act, setAct] = useState("IPC");
+  const [acts, setActs] = useState<ActInfo[] | null>(null);
+  const [act, setAct] = useState<ActInfo | null>(null);
+  const [sections, setSections] = useState<SectionItem[] | null>(null);
   const [section, setSection] = useState("");
   const [found, setFound] = useState<Statute | null>(null);
   const [error, setError] = useState("");
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  useEffect(() => {
+    api<ActInfo[]>("/acts").then(setActs).catch((e) => setError(message(e)));
+  }, []);
+
+  async function chooseAct(next: ActInfo) {
     setError("");
+    setAct(next);
+    setSections(null);
+    setSection("");
     setFound(null);
     try {
+      setSections(await api<SectionItem[]>(`/acts/${encodeURIComponent(next.act)}/sections`));
+      scrollToId("act-panel");
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  async function chooseSection(next: string) {
+    if (!act) return;
+    setError("");
+    setSection(next);
+    setFound(null);
+    if (!next) return;
+    try {
       setFound(await api<Statute>(
-        `/statutes?act=${act}&section=${encodeURIComponent(section)}`));
+        `/statutes?act=${encodeURIComponent(act.act)}&section=${encodeURIComponent(next)}`));
+      scrollToId("section-detail");
     } catch (e) {
       setError(message(e));
     }
@@ -972,301 +1140,117 @@ function Statutes() {
 
   return (
     <section>
-      <Banner title="Find a section" scene="lawbook">
-        Look up a section in 17 Acts and see what it became in the new criminal laws. Most text
-        comes from an unofficial website, so check India Code before relying on it.
-      </Banner>
-      <form onSubmit={submit} className="mb-4 flex flex-wrap items-end gap-2">
-        <label>
-          Act
-          <select className="field mt-1" value={act} onChange={(e) => setAct(e.target.value)}>
-            {ACTS.map((a) => <option key={a}>{a}</option>)}
-          </select>
-        </label>
-        <label>
-          Section
-          <input className="field mt-1" required maxLength={20} value={section}
-            onChange={(e) => setSection(e.target.value)} />
-        </label>
-        <button className="btn btn-main">Find</button>
-      </form>
+      <div className="mb-4">
+        <h2 className="text-3xl">Acts and sections</h2>
+        <p className="mt-1 max-w-4xl text-sm">
+          The Acts are in the order they were passed, oldest first. Choose an Act, then pick a section to read it and see what it became in the new
+          criminal laws. Most text comes from an unofficial website, so check India Code before
+          relying on it.
+        </p>
+      </div>
       <Problem text={error} />
-      {found && (
-        <article className="card sheet panel max-w-4xl">
-          <h3 className="text-2xl">{found.act}, Section {found.section}: {found.title}</h3>
-          <p className="my-3 inline-block rounded-full border-2 px-3 text-sm font-bold"
-            style={{ borderColor: "var(--tone)", color: "var(--deep)" }}>
-            {found.jurisdiction === "India" ? "National law" : `${found.jurisdiction} only`}
-          </p>
-          <p className="break-words whitespace-pre-line">{found.text}</p>
-          <p className="mt-3 text-sm break-words">Source: {found.source}</p>
-          {[["Became in the new law", found.new_law], ["Replaces in the old law", found.old_law]]
-            .map(([heading, links]) => (links as Link[]).length > 0 && (
-              <section key={heading as string} className="mt-6">
-                <h4 className="font-display text-xl font-bold">{heading as string}</h4>
-                <ul className="mt-2 space-y-3">
-                  {(links as Link[]).map((n, i) => (
-                    <li key={i} className="rounded-r-xl border-l-8 py-2 pr-3 pl-4"
-                      style={{ borderColor: "var(--tone)", backgroundColor: "var(--tint)" }}>
-                      <strong>{n.section ? `${n.act} ${n.section}` : `New in ${found.act}`}</strong>
-                      {n.subject && `: ${n.subject}`}
-                      {n.summary && <span className="mt-1 block text-sm">{n.summary}</span>}
-                      <span className="mt-1 block text-xs">{n.how}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-          {found.new_law.length === 0 && found.old_law.length === 0 && (
-            <p className="mt-6">No link to an older or newer law is listed for this section.</p>
-          )}
-          {found.state_versions.map((v) => (
-            <section key={v.jurisdiction} className="mt-6 rounded-lg border-2 border-amber-700 bg-amber-50 p-4 text-amber-950">
-              <h4 className="font-display text-xl font-bold">{v.jurisdiction} version</h4>
-              <p className="font-semibold">{v.title}</p>
-              <p className="mt-2 text-sm break-words whitespace-pre-line">{v.text}</p>
-              <p className="mt-2 text-xs break-words">Source: {v.source}</p>
-            </section>
-          ))}
-        </article>
-      )}
-    </section>
-  );
-}
-
-function ReviewUnit({ unit, locked, decide }: {
-  unit: Unit; locked: boolean;
-  decide: (ordinal: number, action: string, rationale: string, text?: string) => Promise<void>;
-}) {
-  const [text, setText] = useState(unit.final);
-  const [why, setWhy] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function save(action: string) {
-    setBusy(true);
-    setError("");
-    try {
-      await decide(unit.ordinal, action, why, action === "EDIT" ? text : undefined);
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <li className="card">
-      <UnitText unit={unit} />
-      <p className="mt-3 text-sm">
-        Automatic result: <strong>{unit.disposition}</strong>.{" "}
-        {unit.decision ? `Decision: ${unit.decision} by ${unit.decided_by}.` : "No decision yet."}
-      </p>
-      {!!unit.reasons?.length && (
-        <ul className="mt-1 list-disc pl-5 text-sm text-amber-900">
-          {unit.reasons.map((r) => <li key={r}>{r}</li>)}
-        </ul>
-      )}
-      {!!unit.attempts?.length && (
-        <details className="mt-2 text-sm">
-          <summary className="cursor-pointer">Model attempts ({unit.attempts.length})</summary>
-          {unit.attempts.map((a) => (
-            <p key={a.attempt} className="mt-1 break-words">
-              {a.verdict}: {a.candidate ?? "No text"} {a.problems.join(" ")}
-            </p>
-          ))}
-        </details>
-      )}
-      {!locked && (
-        <details className="mt-3">
-          <summary className="cursor-pointer font-bold">Make a decision</summary>
-          <label className="mt-2 block text-sm">
-            Plain-English text
-            <textarea className="field mt-1 min-h-24" value={text}
-              onChange={(e) => setText(e.target.value)} />
-          </label>
-          <label className="mt-2 block text-sm">
-            Reason (required)
-            <input className="field mt-1" value={why} onChange={(e) => setWhy(e.target.value)} />
-          </label>
-          <Problem text={error} />
-          <div className="mt-3 flex flex-wrap gap-3 pb-1">
-            <button className="btn" onClick={() => save("ACCEPT")}
-              disabled={busy || why.trim().length < 3 || text !== unit.final}>
-              Accept current text
-            </button>
-            <button className="btn" onClick={() => save("EDIT")}
-              disabled={busy || why.trim().length < 3 || text === unit.final}>Save edit</button>
-            <button className="btn" onClick={() => save("KEEP_ORIGINAL")}
-              disabled={busy || why.trim().length < 3}>Use original</button>
-          </div>
-        </details>
-      )}
-    </li>
-  );
-}
-
-function Review() {
-  const [token, setToken] = useState("");
-  const [name, setName] = useState("");
-  const [queue, setQueue] = useState<Job[] | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
-  const [onlyPending, setOnlyPending] = useState(false);
-  const [faithful, setFaithful] = useState<number | null>(null);
-  const [ratingNote, setRatingNote] = useState("");
-  const [error, setError] = useState("");
-  const headers = { "X-Reviewer-Token": token };
-
-  async function attempt(action: () => Promise<void>) {
-    setError("");
-    try {
-      await action();
-    } catch (e) {
-      setError(message(e));
-    }
-  }
-
-  const loadQueue = () => attempt(async () => {
-    setQueue(await api<Job[]>("/reviews", { headers }));
-    setResult(null);
-  });
-  const openJob = (id: string) => attempt(async () => {
-    setConfirmed(false);
-    setOnlyPending(false);
-    setFaithful(null);
-    setRatingNote("");
-    setResult(await api<Result>(`/reviews/${id}`, { headers }));
-  });
-
-  async function decide(ordinal: number, action: string, rationale: string, text?: string) {
-    if (!result) return;
-    const updated = await post<Unit>(`/reviews/${result.job.id}/units/${ordinal}`,
-      { action, rationale, text, reviewer: name }, headers);
-    setConfirmed(false);
-    setResult((r) => r && {
-      ...r, units: r.units.map((u) => (u.ordinal === ordinal ? updated : u)),
-    });
-  }
-
-  if (queue === null) {
-    return (
-      <>
-      <Banner title="Reviewer sign-in" scene="inspect">
-        For qualified legal reviewers. The code appears in the window that started the app.
-        It is not saved in this browser.
-      </Banner>
-      <form className="card max-w-xl space-y-4"
-        onSubmit={(e) => { e.preventDefault(); void loadQueue(); }}>
-        <label className="block">
-          Your name
-          <input className="field mt-1" required minLength={2} maxLength={120} value={name}
-            onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label className="block">
-          Reviewer code
-          <input className="field mt-1" type="password" autoComplete="off" required
-            value={token} onChange={(e) => setToken(e.target.value)} />
-        </label>
-        <Problem text={error} />
-        <button className="btn btn-main">Continue</button>
-      </form>
-      </>
-    );
-  }
-
-  if (!result) {
-    return (
-      <section>
-        <Banner title="Waiting for review" scene="inspect" />
-        <button className="btn mb-4" onClick={loadQueue}>Refresh</button>
-        <Problem text={error} />
-        {queue.length === 0 && <p>Nothing is waiting for review.</p>}
-        <ul className="space-y-2">
-          {queue.map((j) => (
-            <li key={j.id} className="card flex flex-wrap items-center justify-between gap-3">
-              <span className="min-w-0 flex-1 basis-72 break-words">
-                {j.title} ({j.total_units} parts)
-              </span>
-              <button className="btn" onClick={() => openJob(j.id)}>Review</button>
+      {!acts && !error && <Loading text="Loading the Acts…" />}
+      {acts && (
+        <ul className="mb-8 grid grid-cols-3 gap-1.5 sm:gap-2.5 md:grid-cols-4 lg:grid-cols-6"
+          aria-label="Acts">
+          {acts.map((a, i) => (
+            <li key={a.act} data-tone={ACT_TONES[i % ACT_TONES.length]}>
+              <button type="button" aria-pressed={act?.act === a.act} onClick={() => chooseAct(a)}
+                title={a.about}
+                className={`act-box flex h-full w-full flex-col rounded-xl border-2 bg-white p-1.5 text-left sm:p-2.5 ${act?.act === a.act ? "act-box-on" : ""}`}>
+                <span className="flex flex-wrap items-center justify-between gap-x-2">
+                  <span className="font-display rounded-md px-1.5 text-xs font-bold text-white sm:text-sm"
+                    style={{ backgroundColor: "var(--tone)" }}>{a.act}</span>
+                  <span className="text-xs font-semibold">{a.sections}<span className="hidden sm:inline"> sections</span></span>
+                </span>
+                <span className="font-display mt-1 block text-xs leading-tight font-bold sm:text-sm"
+                  style={{ color: "var(--deep)" }}>{a.short}{a.year ? `, ${a.year}` : ""}</span>
+                <span className="mt-1 hidden text-xs leading-snug sm:line-clamp-2">{a.about}</span>
+              </button>
             </li>
           ))}
         </ul>
-      </section>
-    );
-  }
-
-  const locked = result.job.status === "RELEASED";
-  const isPending = (u: Unit) => u.disposition === "NEEDS_REVIEW" && !u.decision;
-  const pending = result.units.filter(isPending).length;
-  const required = result.units.filter((u) => u.disposition === "NEEDS_REVIEW").length;
-
-  return (
-    <section>
-      <button className="btn mb-4" onClick={loadQueue}>Back to the review list</button>
-      <Heading title={result.title}>
-        Compare every part with the original. Passing the automatic checks does not prove that
-        a rewrite is legally accurate.
-      </Heading>
-      <Summary result={result} />
-      {!locked && (
-        <div className="card mb-4">
-          <p role="status" className="text-lg font-bold">
-            {required - pending} of {required} required decisions made. {pending} left.
-          </p>
-          {required > 0 && (
-            <progress className="mt-2" aria-label="Required decisions made"
-              value={required - pending} max={required} />
-          )}
-          <label className="mt-2 flex items-start gap-2">
-            <input type="checkbox" className="mt-1" checked={onlyPending}
-              onChange={(e) => setOnlyPending(e.target.checked)} />
-            Show only parts that still need a decision
-          </label>
-          <p className="mt-2 text-sm">
-            Before release, turn this off and compare all {result.units.length} parts with the
-            original. Parts that are not flagged can still be wrong.
-          </p>
+      )}
+      {act && (
+        <div id="act-panel" key={act.act} className="panel mb-8 scroll-mt-4">
+          <div data-tone={ACT_TONES[(acts?.indexOf(act) ?? 0) % ACT_TONES.length]}
+            className="card mb-6 max-w-4xl">
+            <h3 className="text-2xl" style={{ color: "var(--deep)" }}>{act.name}</h3>
+            <p className="mt-2">{act.about}</p>
+            {!sections && <Loading text="Loading its sections…" />}
+            {sections && (
+              <label className="mt-4 block">
+                <span className="font-bold">Choose a section ({sections.length})</span>
+                <select className="field mt-1 w-full" value={section}
+                  onChange={(e) => chooseSection(e.target.value)}>
+                  <option value="">Select a section…</option>
+                  {sections.map((x) => (
+                    <option key={x.section} value={x.section}>
+                      {`Section ${x.section}${x.title ? `: ${x.title}` : ""}${x.state_only ? ` (${x.state_only} only)` : ""}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <p className="mt-2 text-sm">
+              These descriptions are a general guide written for this app, not legal advice.
+            </p>
+          </div>
+          <div id="section-detail" className="scroll-mt-4">
+            {found && <StatuteDetail found={found} />}
+          </div>
         </div>
       )}
-      <ol className="space-y-3">
-        {result.units.filter((u) => locked || !onlyPending || isPending(u)).map((u) => (
-          // The key changes when the text does, which resets the edit box.
-          <ReviewUnit key={`${u.ordinal}-${u.final}`} unit={u} locked={locked} decide={decide} />
-        ))}
-      </ol>
-      <div data-tone="green" className="card mt-4">
-        <RatingPicker label="How well does it keep the legal meaning? (optional)"
-          value={faithful} onChange={setFaithful} low="Poorly" high="Fully" />
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <button className="btn" disabled={faithful === null}
-            onClick={() => attempt(async () => {
-              await post(`/reviews/${result.job.id}/rating`, { score: faithful, reviewer: name }, headers);
-              setRatingNote(`Saved: ${faithful} out of 5.`);
-            })}>Save rating</button>
-          <span role="status" className="text-sm">{ratingNote}</span>
-        </div>
-      </div>
-      <div className="card mt-4">
-        {locked ? <p>This result has been released and can no longer be changed.</p> : (
-          <>
-            <p>{pending ? `${pending} part(s) still need a decision.` : "All required decisions are made."}</p>
-            <label className="my-3 flex items-start gap-2">
-              <input type="checkbox" className="mt-1" checked={confirmed}
-                onChange={(e) => setConfirmed(e.target.checked)} />
-              I compared every part of this document with the original.
-            </label>
-            <button className="btn btn-main" disabled={!confirmed || pending > 0}
-              onClick={() => attempt(async () => {
-                await post(`/reviews/${result.job.id}/release`,
-                  { reviewer: name, confirm_full_review: true }, headers);
-                await openJob(result.job.id);
-              })}>Release result</button>
-          </>
-        )}
-        <Problem text={error} />
-      </div>
     </section>
+  );
+}
+
+// Shown one at a time in the yellow bar. Quotes from the Constitution are exact;
+// everything else is plain wording written for this app.
+const QUOTES: { text: string; by: string; tip?: boolean }[] = [
+  { text: "We simplify judgments so you can understand them. For your own case, read the original and talk to a lawyer.", by: "JurisSimplify", tip: true },
+  { text: "Satyameva Jayate: truth alone triumphs.", by: "National motto of India" },
+  { text: "The State shall not deny to any person equality before the law or the equal protection of the laws within the territory of India.", by: "Constitution of India, Article 14" },
+  { text: "No person shall be deprived of his life or personal liberty except according to procedure established by law.", by: "Constitution of India, Article 21" },
+  { text: "Can't afford a lawyer? You may get one free from your District Legal Services Authority. The NALSA helpline is 15100.", by: "Free legal aid", tip: true },
+  { text: "If you are arrested, you have the right to be told why, and to talk to a lawyer of your choice.", by: "Constitution of India, Article 22, in plain words", tip: true },
+  { text: "Justice, social, economic and political.", by: "Preamble to the Constitution of India" },
+  { text: "Audi alteram partem: hear the other side. No one should be judged without a chance to speak.", by: "Rule of natural justice" },
+  { text: "A simple version can miss details. Always check the court's own words before you act.", by: "JurisSimplify", tip: true },
+  { text: "Justice delayed is justice denied.", by: "Legal saying" },
+  { text: "Liberty, equality and fraternity, for every citizen.", by: "Preamble to the Constitution of India, in short", tip: true },
+  { text: "Ignorance of the law is no excuse, so it helps to know your rights.", by: "Legal saying" },
+];
+
+function QuoteBar() {
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [held, setHeld] = useState(false);  // while the pointer or keyboard focus is on it
+  const stopped = paused || held;
+
+  useEffect(() => {
+    if (stopped) return;
+    const timer = setInterval(() => setIndex((i) => (i + 1) % QUOTES.length), 9000);
+    return () => clearInterval(timer);
+  }, [stopped]);
+
+  const quote = QUOTES[index];
+  return (
+    <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2.5"
+      onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
+      <Icon name="scales" className="hidden size-6 shrink-0 sm:block" />
+      {/* Not announced on every change, so screen readers are not interrupted. */}
+      <figure key={index} className="quote-in min-h-12 min-w-0 flex-1 sm:min-h-0">
+        <blockquote className="font-semibold">{quote.tip ? quote.text : <>&ldquo;{quote.text}&rdquo;</>}</blockquote>
+        <figcaption className="text-sm">{quote.by}</figcaption>
+      </figure>
+      <button type="button" className="quote-btn shrink-0"
+        aria-label={paused ? "Play the quotes" : "Pause the quotes"}
+        onClick={() => setPaused(!paused)}>
+        {paused ? "Play" : "Pause"}
+      </button>
+    </div>
   );
 }
 
@@ -1313,19 +1297,15 @@ export default function Home() {
           )}
         </div>
         <div className="bg-marigold">
-          <p className="mx-auto max-w-6xl px-4 py-2.5 font-semibold">
-            This is for general understanding only. It is not legal advice and does not replace
-            the original judgment.
-          </p>
+          <QuoteBar />
         </div>
       </header>
       <main key={tab} className="panel mx-auto max-w-6xl px-4 py-8">
         {tab === "Simplify" && <Simplify onStarted={showDocuments} />}
         {tab === "Library" && <Library onStarted={showDocuments} />}
-        {tab === "My documents" && <Documents onReview={() => go("Review")} />}
+        {tab === "My documents" && <Documents />}
         {tab === "Statutes" && <Statutes />}
         {tab === "Dictionary" && <Dictionary />}
-        {tab === "Review" && <Review />}
       </main>
     </div>
   );

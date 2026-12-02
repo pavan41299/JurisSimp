@@ -83,6 +83,18 @@
     @apply rounded-xl border-2 bg-white p-4 sm:p-5;
     border-color: var(--tint);
   }
+  /* An Act on the Acts and sections page. The top band uses the Act's colour. */
+  .act-box {
+    border-top: 8px solid var(--tone);
+    cursor: pointer;
+    transition: background-color 200ms ease, transform 200ms ease-out, box-shadow 200ms ease;
+  }
+  .act-box:hover { background-color: var(--tint); transform: translateY(-3px); }
+  .act-box-on {
+    background-color: var(--tint);
+    border-color: var(--tone);
+    box-shadow: 0 0 0 3px var(--tone);
+  }
   /* A book on a library shelf. */
   .spine {
     @apply rounded-l-sm;
@@ -140,6 +152,22 @@
 
 /* Motion: the scales settle once, pages change gently, and panels open smoothly. */
 .panel { animation: panel-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+/* A new quote in the yellow bar fades in slowly. */
+.quote-in { animation: quote-in 1200ms ease-out both; }
+@keyframes quote-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.quote-btn {
+  border: 2px solid #3d2a00;
+  border-radius: 999px;
+  padding: 0.15rem 0.8rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: #3d2a00;
+  min-height: 2rem;
+}
+.quote-btn:hover { background-color: #fff3c4; }
 @keyframes panel-in {
   from { opacity: 0; transform: translateY(12px); }
 }
@@ -191,5 +219,5 @@
   }
   details::details-content { transition: none !important; }
   progress::-webkit-progress-value { transition: none !important; }
-  .spine:hover, .btn:active:not(:disabled) { transform: none; }
+  .spine:hover, .act-box:hover, .btn:active:not(:disabled) { transform: none; }
 }

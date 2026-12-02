@@ -1,4 +1,4 @@
-"""Create downloads from released results."""
+"""Create downloads from finished results."""
 from __future__ import annotations
 
 import io
@@ -28,20 +28,22 @@ def _lines(job: Job) -> list[str]:
 
 
 def _details(job: Job) -> str:
-    return f"Reviewed by {job.reviewer} on {job.released_at:%d %B %Y}. Result ID: {job.id}"
+    when = job.released_at or job.created_at
+    return (f"Simplified by a computer on {when:%d %B %Y}. Not checked by a person. "
+            f"Result ID: {job.id}")
 
 
 def export(job: Job, kind: str) -> bytes:
     title = job.document.title
     if kind == "json":
         return json.dumps({
-            "title": title, "result_id": job.id, "reviewer": job.reviewer,
-            "released_at": job.released_at.isoformat(), "disclaimer": DISCLAIMER,
+            "title": title, "result_id": job.id,
+            "finished_at": (job.released_at or job.created_at).isoformat(), "disclaimer": DISCLAIMER,
             "manifest": job.manifest,
             "units": [{"ordinal": u.ordinal, "page": u.page, "start": u.start, "end": u.end,
                        "role": u.role, "original": u.source, "final": u.final,
                        "original_kept": u.final == u.source,
-                       "machine_result": u.disposition, "decision": u.decision}
+                       "machine_result": u.disposition, "reasons": u.reasons}
                       for u in job.units],
         }, ensure_ascii=False, indent=2).encode()
     if kind == "txt":

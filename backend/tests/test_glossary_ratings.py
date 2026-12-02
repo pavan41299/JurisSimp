@@ -4,7 +4,7 @@ import io
 import pytest
 
 from app import glossary
-from test_api import DECISION, REVIEWER, TOKEN, Env  # noqa: F401
+from test_api import Env
 
 
 def test_dictionary_entries_are_complete():
@@ -42,34 +42,30 @@ def env(tmp_path):
 def test_results_list_the_legal_words_used(env):
     _, job = env.new_job("The accused shall pay Rs. 500 within two weeks. Bail is refused.")
     env.run(job)
-    words = [g["term"] for g in env.client.get(f"/api/v1/jobs/{job}/draft").json()["glossary"]]
+    words = [g["term"] for g in env.client.get(f"/api/v1/jobs/{job}/result").json()["glossary"]]
     assert words == ["accused", "bail"]
 
 
-def test_owner_and_reviewer_ratings_are_saved_and_exported(env):
+def test_reader_ratings_are_saved_and_exported(env):
     _, job = env.new_job()
     url = f"/api/v1/jobs/{job}/rating"
     assert env.client.post(url, json={"score": 4}).status_code == 409  # not processed yet
     env.run(job)
-    assert env.client.get(url).json()["score"] is None
+    assert env.client.get(url).json()["UNDERSTANDING"]["score"] is None
     assert env.client.post(url, json={"score": 6}).status_code == 422
     assert env.client.post(url, json={"score": 4, "comment": "Clear"}).json()["score"] == 4
     assert env.client.post(url, json={"score": 5}).json()["score"] == 5  # changed, not added
-    assert env.client.get(url).json()["score"] == 5
+    assert env.client.post(url, json={"kind": "FAITHFULNESS", "score": 3}).status_code == 200
+    assert env.client.post(url, json={"kind": "OTHER", "score": 3}).status_code == 422
+    mine = env.client.get(url).json()
+    assert (mine["UNDERSTANDING"]["score"], mine["FAITHFULNESS"]["score"]) == (5, 3)
 
     from fastapi.testclient import TestClient
     assert TestClient(env.app).post(url, json={"score": 1}).status_code == 404
 
-    review = f"/api/v1/reviews/{job}/rating"
-    assert env.client.post(review, json={"score": 3, "reviewer": "R"}).status_code == 403
-    assert env.client.post(review, headers=REVIEWER,
-                           json={"score": 3, "reviewer": "Test Reviewer"}).status_code == 200
-
-    assert env.client.get("/api/v1/ratings.csv").status_code == 403
-    rows = list(csv.DictReader(io.StringIO(
-        env.client.get("/api/v1/ratings.csv", headers=REVIEWER).text)))
+    rows = list(csv.DictReader(io.StringIO(env.client.get("/api/v1/ratings.csv").text)))
     assert sorted((r["kind"], r["score"], r["rater"]) for r in rows) == [
-        ("FAITHFULNESS", "3", "Test Reviewer"), ("UNDERSTANDING", "5", "reader 1")]
+        ("FAITHFULNESS", "3", "reader 1"), ("UNDERSTANDING", "5", "reader 1")]
 
 
 def test_statute_page_shows_both_directions_and_state_versions(env):
@@ -93,3 +89,37 @@ def test_statute_page_shows_both_directions_and_state_versions(env):
     bns = env.client.get("/api/v1/statutes", params={"act": "BNS", "section": "318"}).json()
     assert bns["old_law"][0] | {"how": ""} == {"act": "IPC", "section": "420", "subject": "Cheating",
                                               "summary": "", "how": ""}
+
+
+def test_acts_list_and_their_sections_in_number_order(env):
+    from sqlalchemy.orm import Session
+    from app.acts import ACTS
+    from app.db import Statute
+    with Session(env.engine) as s:
+        s.add_all([Statute(act="IPC", act_name="Indian Penal Code", section=n, title=f"T{n}",
+                           source="t") for n in ("10", "2", "2A", "100")]
+                  + [Statute(act="CPC", act_name="CPC", section="9A", jurisdiction="Maharashtra",
+                             title="State only", source="t"),
+                     Statute(act="BNS", act_name="BNS", section="1", title="Short title",
+                             source="t")])
+        s.commit()
+    acts = env.client.get("/api/v1/acts").json()
+    assert [a["act"] for a in acts] == ["IPC", "CPC", "BNS"]  # 1860, 1908, 2023
+    assert [a["year"] for a in acts] == [1860, 1908, 2023]
+    ipc = acts[0]
+    assert ipc["sections"] == 4 and ipc["about"] == ACTS["IPC"]["about"]
+    sections = env.client.get("/api/v1/acts/IPC/sections").json()
+    assert [x["section"] for x in sections] == ["2", "2A", "10", "100"]
+    assert env.client.get("/api/v1/acts/CPC/sections").json() == [
+        {"section": "9A", "title": "State only", "state_only": "Maharashtra"}]
+    assert env.client.get("/api/v1/acts/NOPE/sections").status_code == 404
+
+
+def test_every_act_in_the_data_has_a_description():
+    import csv
+    from pathlib import Path
+    from app.acts import ACTS
+    extra = Path(__file__).parents[1] / "resources" / "extra_statutes.csv"
+    with extra.open(encoding="utf-8") as f:
+        assert {row["act"] for row in csv.DictReader(f)} <= set(ACTS)
+    assert all(len(info["about"]) > 60 for info in ACTS.values())

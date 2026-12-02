@@ -148,7 +148,7 @@ def test_pdf_library(tmp_path):
                           "file without a CSV row": 1}
         pdf_id = s.query(PdfJudgment).one().id
 
-    with TestClient(create_app(engine, EchoModel(), "token", start_worker=False)) as client:
+    with TestClient(create_app(engine, EchoModel(), start_worker=False)) as client:
         for q in ("ram state", "C.A. 99", "2001"):
             found = client.get("/api/v1/library", params={"source": "pdf", "q": q}).json()
             assert [r["title"] for r in found] == ["RAM v. STATE"]

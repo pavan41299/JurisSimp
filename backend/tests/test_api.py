@@ -13,10 +13,7 @@ from app.main import create_app
 from app.models import Job, Judgment, Unit
 from app.worker import Worker, run_job
 
-TOKEN = "test-reviewer-token"
-REVIEWER = {"X-Reviewer-Token": TOKEN}
 TEXT = "The accused shall pay Rs. 500 within two weeks. B. Dadachanji & Co."
-DECISION = {"reviewer": "Test Reviewer", "rationale": "Compared with the source."}
 
 
 class EchoModel:
@@ -38,7 +35,7 @@ class Env:
     def __init__(self, path):
         self.engine = make_engine(f"sqlite:///{path.as_posix()}")
         self.model = EchoModel()
-        self.app = create_app(self.engine, self.model, TOKEN, start_worker=False)
+        self.app = create_app(self.engine, self.model, start_worker=False)
         self.client = TestClient(self.app)
 
     def new_job(self, text=TEXT):
@@ -71,77 +68,44 @@ def make_pdf(*pages):
 
 def test_full_flow_from_text_to_export(env):
     _, job = env.new_job()
-    assert env.run(job)["status"] == "REVIEW_REQUIRED"
-
-    # Nothing is available before release, even to the owner.
+    # Nothing is available before processing finishes.
     assert env.client.get(f"/api/v1/jobs/{job}/result").status_code == 409
     assert env.client.get(f"/api/v1/jobs/{job}/export?format=txt").status_code == 409
+    assert env.run(job)["status"] == "DONE"
 
-    release = {"reviewer": "Test Reviewer", "confirm_full_review": True}
-    url = f"/api/v1/reviews/{job}"
-    assert env.client.post(f"{url}/release", json=release, headers=REVIEWER).status_code == 409
-    draft = env.client.get(url, headers=REVIEWER).json()
-    for u in draft["units"]:
-        if u["disposition"] == "NEEDS_REVIEW":
-            r = env.client.post(f"{url}/units/{u['ordinal']}", headers=REVIEWER,
-                                json=DECISION | {"action": "ACCEPT"})
-            assert r.status_code == 200
-    assert env.client.post(f"{url}/release", headers=REVIEWER, json=release | {
-        "confirm_full_review": False}).status_code == 422
-    assert env.client.post(f"{url}/release", json=release, headers=REVIEWER).status_code == 200
-
+    # No review is needed: the result and downloads are ready at once.
     result = env.client.get(f"/api/v1/jobs/{job}/result").json()
     assert "must pay Rs. 500" in result["units"][0]["final"]
-    assert "attempts" not in result["units"][0]
+    assert result["finished_at"] and "attempts" not in result["units"][0]
+    flagged = [u for u in result["units"] if u["disposition"] == "NEEDS_REVIEW"]
+    assert flagged and all(u["reasons"] for u in flagged)
     for kind, magic in (("txt", b"Pasted text"), ("json", b"{"), ("pdf", b"%PDF"), ("docx", b"PK")):
         r = env.client.get(f"/api/v1/jobs/{job}/export?format={kind}")
         assert r.status_code == 200 and r.content.startswith(magic)
-
-    # Released results cannot be changed.
-    assert env.client.post(f"{url}/units/0", headers=REVIEWER,
-                           json=DECISION | {"action": "KEEP_ORIGINAL"}).status_code == 409
+    assert b"Not checked by a person" in env.client.get(
+        f"/api/v1/jobs/{job}/export?format=txt").content
 
 
-def test_only_the_owner_can_read_a_draft_and_only_before_release(env):
-    _, job = env.new_job()
-    draft, review = f"/api/v1/jobs/{job}/draft", f"/api/v1/reviews/{job}"
-    assert env.client.get(draft).status_code == 409  # not processed yet
-    env.run(job)
-
-    data = env.client.get(draft).json()
-    assert data["draft"] is True and len(data["units"]) == 2
-    flagged = [u for u in data["units"] if u["disposition"] == "NEEDS_REVIEW"]
-    assert flagged and all(u["reasons"] for u in flagged)
-    assert TestClient(env.app).get(draft).status_code == 404
-
-    # A draft must not make the result or its downloads available.
-    assert env.client.get(f"/api/v1/jobs/{job}/result").status_code == 409
-    for kind in ("txt", "json", "pdf", "docx"):
-        assert env.client.get(f"/api/v1/jobs/{job}/export?format={kind}").status_code == 409
-
-    for u in flagged:
-        env.client.post(f"{review}/units/{u['ordinal']}", headers=REVIEWER,
-                        json=DECISION | {"action": "ACCEPT"}).raise_for_status()
-    private = {"attempts", "decision", "decided_by", "rationale"}
-    assert all(private.isdisjoint(u) for u in env.client.get(draft).json()["units"])
-
-    env.client.post(f"{review}/release", headers=REVIEWER, json={
-        "reviewer": "Test Reviewer", "confirm_full_review": True}).raise_for_status()
-    assert env.client.get(draft).status_code == 409
-    assert env.client.get(f"/api/v1/jobs/{job}/result").status_code == 200
-
-
-def test_reviewer_cannot_save_an_unsafe_edit(env):
+def test_review_pages_are_gone(env):
     _, job = env.new_job()
     env.run(job)
-    url = f"/api/v1/reviews/{job}/units/0"
-    bad = env.client.post(url, headers=REVIEWER, json=DECISION | {
-        "action": "EDIT", "text": "The accused may pay Rs. 500 within two weeks."})
-    assert bad.status_code == 422
-    assert env.client.post(url, headers=REVIEWER, json=DECISION | {
-        "action": "EDIT", "text": ""}).status_code == 422
-    draft = env.client.get(f"/api/v1/reviews/{job}", headers=REVIEWER).json()
-    assert "must" in draft["units"][0]["final"] and draft["units"][0]["decision"] is None
+    for path in ("/api/v1/reviews", f"/api/v1/reviews/{job}", f"/api/v1/jobs/{job}/draft"):
+        assert env.client.get(path).status_code == 404
+    assert env.client.post(f"/api/v1/reviews/{job}/release", json={}).status_code in (404, 405)
+
+
+def test_results_waiting_for_review_become_done(env):
+    _, waiting = env.new_job()
+    _, released = env.new_job("The court shall hear it. Bail is refused.")
+    env.run(waiting), env.run(released)
+    with Session(env.engine) as s:
+        s.get(Job, waiting).status = "DONE"
+        s.get(Job, released).status = "RELEASED"
+        s.commit()
+    create_app(env.engine, env.model, start_worker=False)
+    for job in (waiting, released):
+        assert env.client.get(f"/api/v1/jobs/{job}").json()["status"] == "DONE"
+        assert env.client.get(f"/api/v1/jobs/{job}/result").status_code == 200
 
 
 def test_other_workspaces_cannot_see_or_change_anything(env):
@@ -155,28 +119,19 @@ def test_other_workspaces_cannot_see_or_change_anything(env):
     assert other.post("/api/v1/jobs", json={"document_id": doc}).status_code == 404
 
 
-def test_review_pages_need_a_token(env, monkeypatch):
-    assert env.client.get("/api/v1/reviews").status_code == 403
-    assert env.client.get("/api/v1/reviews", headers={
-        "X-Reviewer-Token": "wrong"}).status_code == 403
-    monkeypatch.delenv("JURIS_REVIEWER_TOKEN", raising=False)
-    closed = TestClient(create_app(env.engine, env.model, start_worker=False))
-    assert closed.get("/api/v1/reviews", headers={"X-Reviewer-Token": ""}).status_code == 403
-
-
 def test_browsers_check_for_new_pages_and_never_store_private_data(env, tmp_path, monkeypatch):
     web = tmp_path / "web"
     web.mkdir()
     (web / "index.html").write_text("first version", encoding="utf-8")
     monkeypatch.setattr("app.main.WEB_FILES", web)
-    with TestClient(create_app(env.engine, env.model, TOKEN, start_worker=False)) as client:
+    with TestClient(create_app(env.engine, env.model, start_worker=False)) as client:
         page = client.get("/")
         assert page.text == "first version"
         assert page.headers["cache-control"] == "no-cache"
         (web / "index.html").write_text("a newer, longer version", encoding="utf-8")
         again = client.get("/", headers={"If-None-Match": page.headers["etag"]})
         assert again.status_code == 200 and again.text == "a newer, longer version"
-        for path in ("/api/v1/documents", "/api/v1/reviews"):  # the second returns 403
+        for path in ("/api/v1/documents", "/api/v1/health"):
             assert client.get(path).headers["cache-control"] == "no-store"
 
 
@@ -191,7 +146,7 @@ def test_failed_job_resumes_without_repeating_work(env):
     assert (failed["status"], failed["finished_units"]) == ("FAILED", 1)
     env.model.fail_on = None
     assert env.client.post(f"/api/v1/jobs/{job}/retry").status_code == 200
-    assert env.run(job)["status"] == "REVIEW_REQUIRED"
+    assert env.run(job)["status"] == "DONE"
     assert env.model.calls == 3  # one success, one failure, then one resumed unit
     with Session(env.engine) as s:
         assert [u.ordinal for u in s.get(Job, job).units] == [0, 1]
